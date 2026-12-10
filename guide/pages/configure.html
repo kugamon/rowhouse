@@ -306,7 +306,8 @@
     <li><b>A user who cannot read a field the formula uses</b> does not get the column or the rule, as with a column on a field they cannot read.</li>
     <li><b>A row the formula cannot work out</b> (a division by zero, say) shows a blank cell.</li>
     <li><b>A Percent result is a fraction</b>, as in a formula field: <code>Won__c / Total__c</code> of 0.25 shows as 25%.</li>
-    <li><b>A formula can read <code>$User</code>, <code>$Organization</code> and custom settings (<code>$Setup</code>)</b>, which no field check covers: as with a formula field, put nothing in a grid formula its users should not see.</li>
+    <li><b>A formula can read a formula field.</b> The grid works that field out again from the fields its own formula uses, so it reads those with the rows, and a user who cannot read one of them does not get the column or the rule.</li>
+    <li><b>A formula cannot read a global variable</b> (<code>$User</code>, <code>$Organization</code>, <code>$Setup</code>): the Grid Admin tab says so. A formula field that uses one works as a column of its own; a formula that reads it shows a blank cell for the rows that need the variable.</li>
   </ul>
 </section>
 

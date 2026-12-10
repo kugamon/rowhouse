@@ -410,6 +410,160 @@ private class GridFormulasTest {
         }
     }
 
+    /** Paths without this build's namespace, step by step. */
+    private static Set<String> plainPaths(List<String> paths) {
+        Set<String> out = new Set<String>();
+        for (String path : paths) {
+            List<String> steps = new List<String>();
+            for (String step : path.split('\\.')) {
+                steps.add(GridTestUsers.plain(step));
+            }
+            out.add(String.join(steps, '.'));
+        }
+        return out;
+    }
+
+    private static Set<String> pathsOf(Schema.SObjectType objectType, String text, FormulaEval.FormulaReturnType type) {
+        return plainPaths(GridFormulas.compile(objectType, text, type).paths);
+    }
+
+    @IsTest
+    static void aFormulaAlsoReadsWhatItsFormulaFieldsRead() {
+        // The platform works a formula field out again from the fields its own
+        // formula reads, so those are read with the rows too.
+        FormulaEval.FormulaReturnType numeric = FormulaEval.FormulaReturnType.DECIMAL;
+        System.runAs(GridTestUsers.fullUser()) {
+            System.assertEquals(
+                new Set<String>{ 'Minutes_Since_Update__c', 'LastModifiedDate' },
+                pathsOf(TEST_RECORD, 'Minutes_Since_Update__c + 100', numeric),
+                'Minutes Since Update reads Last Modified Date.'
+            );
+            System.assertEquals(
+                new Set<String>{ 'Pallet_Rows__c', 'Pieces__c' },
+                pathsOf(TEST_RECORD, 'Pallet_Rows__c + 1', numeric),
+                'Pallet Rows reads Pallet Positions, a formula field that reads Pieces: only the field at the bottom is needed.'
+            );
+            System.assertEquals(
+                new Set<String>{ 'Shipper_City__c', 'Shipper__r.BillingCity' },
+                pathsOf(TEST_RECORD, 'Shipper_City__c & "!"', FormulaEval.FormulaReturnType.STRING),
+                'A formula field that reads through a lookup.'
+            );
+            System.assertEquals(
+                new Set<String>{ 'Consignment__r.Pallet_Positions__c', 'Consignment__r.Pieces__c' },
+                pathsOf(Consignment_Item__c.SObjectType, 'Consignment__r.Pallet_Positions__c + 1', numeric),
+                'A formula field on a parent record is followed from the parent.'
+            );
+            System.assertEquals(
+                new Set<String>{ 'Mine__c', 'OwnerId', 'Pieces__c' },
+                pathsOf(TEST_RECORD, 'IF(Mine__c, 1, 0)', numeric),
+                'A global variable in a formula field ($User.Id) is no field to read.'
+            );
+            System.assertEquals(
+                new Set<String>{ 'Pieces__c' },
+                pathsOf(TEST_RECORD, 'Pieces__c * 2', numeric),
+                'A formula on plain fields reads what it names, as before.'
+            );
+        }
+    }
+
+    @IsTest
+    static void aFormulaOnAFormulaFieldHasAValue() {
+        System.runAs(GridTestUsers.fullUser()) {
+            Account corp = [SELECT Id FROM Account WHERE Name = 'Casco Bay Marine'];
+            corp.BillingCity = 'Rockland';
+            update corp;
+            insert new Consignment__c(Name = 'Granite slabs, Barre', Pieces__c = 240, Weight__c = 9);
+            Grid_Display_Rule__mdt r = new Grid_Display_Rule__mdt(
+                DeveloperName = 'Fx_On_File',
+                MasterLabel = 'On file',
+                Field_API_Name__c = 'Name',
+                Formula__c = 'Minutes_Since_Update__c > -1',
+                Style__c = 'icon_warning',
+                Apply_To__c = 'cell',
+                Inactive__c = false
+            );
+            // None of what these formula fields read is a column of the grid.
+            GridConfig.Definition def = build(
+                new List<Grid_Column__mdt>{
+                    column('Name', 10),
+                    formula('Fx_Age', 'Minutes on file', 'Minutes_Since_Update__c + 100', 'number', 20),
+                    formula('Fx_Rows', 'Rows and one', 'Pallet_Rows__c + 1', 'number', 30),
+                    formula('Fx_City', 'Shipped from', 'Shipper_City__c & ", ME"', 'text', 40),
+                    formula('Fx_Mine', 'Mine', 'IF(Mine__c, 1, 0)', 'number', 50)
+                },
+                new List<Grid_Display_Rule__mdt>{ r }
+            );
+            System.assertEquals(new List<String>(), def.warnings);
+            System.assertEquals(new List<String>{ 'Name' }, def.fieldNames());
+
+            Map<String, Map<String, Object>> rows = rowsOf(def);
+            Map<String, Object> boat = rows.get('Boat fittings, Rockland');
+            System.assert(
+                boat.get('_fx_Fx_Age') != null && Decimal.valueOf((String) boat.get('_fx_Fx_Age')) > 99,
+                'A formula field that reads Last Modified Date: ' + boat.get('_fx_Fx_Age')
+            );
+            System.assertEquals(
+                3,
+                Decimal.valueOf((String) boat.get('_fx_Fx_Rows')),
+                '4 pieces are 8 pallet positions, 2 rows, and one.'
+            );
+            System.assertEquals('Rockland, ME', boat.get('_fx_Fx_City'));
+            System.assertEquals(new List<String>{ 'Fx_On_File' }, boat.get('_rules'), 'A formula rule reads them too.');
+            System.assertEquals(
+                null,
+                boat.get('_fx_Fx_Mine'),
+                'Under 100 pieces My Consignment reads $User.Id, which a grid formula cannot: a blank cell.'
+            );
+            System.assertEquals(
+                1,
+                Decimal.valueOf((String) rows.get('Granite slabs, Barre').get('_fx_Fx_Mine')),
+                'From 100 pieces it does not reach that part, and has its value.'
+            );
+            System.assert(
+                !boat.containsKey('LastModifiedDate') && !boat.containsKey('Pieces__c'),
+                'What a formula field reads is not sent as a column.'
+            );
+        }
+    }
+
+    @IsTest
+    static void whatAFormulaFieldReadsIsCheckedToo() {
+        // Freight_Limited_Access reads Shipper City, a formula field, but not the
+        // Shipper lookup its formula reads through.
+        GridFormulas.Compiled city;
+        System.runAs(GridTestUsers.fullUser()) {
+            city = GridFormulas.compile(TEST_RECORD, 'Shipper_City__c & "!"', FormulaEval.FormulaReturnType.STRING);
+            System.assert(GridFormulas.canReadAll(TEST_RECORD, city.paths));
+        }
+        System.runAs(GridTestUsers.limitedUser()) {
+            System.assert(GridFormulas.canRead(TEST_RECORD, 'Shipper_City__c'), 'The formula field itself.');
+            System.assert(
+                !GridFormulas.canReadAll(TEST_RECORD, city.paths),
+                'Not what it reads, so not the formula: ' + city.paths
+            );
+        }
+    }
+
+    @IsTest
+    static void aGlobalVariableIsRefusedAndTheMessageSaysSo() {
+        String refusal;
+        try {
+            GridFormulas.compile(TEST_RECORD, 'OwnerId = $User.Id', FormulaEval.FormulaReturnType.BOOLEAN);
+        } catch (GridException e) {
+            refusal = e.getMessage();
+        }
+        System.assert(
+            refusal != null && refusal.contains('cannot read global variables'),
+            'The platform says only that the field does not exist: ' + refusal
+        );
+        try {
+            GridFormulas.compile(TEST_RECORD, 'Pieces__c +', FormulaEval.FormulaReturnType.DECIMAL);
+            System.assert(false, 'Not a formula.');
+        } catch (GridException e) {
+            System.assert(!e.getMessage().contains('global variables'), e.getMessage());
+        }
+    }
+
     @IsTest
     static void aPolymorphicPathIsRefused() {
         try {

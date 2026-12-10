@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Shipper_City__c</fullName>
+    <label>Shipper City</label>
+    <type>Text</type>
+    <formula>Shipper__r.BillingCity</formula>
+    <formulaTreatBlanksAs>BlankAsBlank</formulaTreatBlanksAs>
+    <required>false</required>
+    <description>DEVELOPMENT ONLY. A formula field that reads through a lookup (the shipper's billing city).</description>
+</CustomField>

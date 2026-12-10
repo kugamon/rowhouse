@@ -56,5 +56,9 @@
     <fieldPermissions><field>Consignment__c.Tracking_Link__c</field><readable>true</readable><editable>false</editable></fieldPermissions>
     <fieldPermissions><field>Consignment__c.Consignment_Number__c</field><readable>true</readable><editable>false</editable></fieldPermissions>
     <fieldPermissions><field>Consignment__c.Pallet_Positions__c</field><readable>true</readable><editable>false</editable></fieldPermissions>
+    <fieldPermissions><field>Consignment__c.Minutes_Since_Update__c</field><readable>true</readable><editable>false</editable></fieldPermissions>
+    <fieldPermissions><field>Consignment__c.Pallet_Rows__c</field><readable>true</readable><editable>false</editable></fieldPermissions>
+    <fieldPermissions><field>Consignment__c.Shipper_City__c</field><readable>true</readable><editable>false</editable></fieldPermissions>
+    <fieldPermissions><field>Consignment__c.Mine__c</field><readable>true</readable><editable>false</editable></fieldPermissions>
     <fieldPermissions><field>Consignment__c.Items_Value__c</field><readable>true</readable><editable>false</editable></fieldPermissions>
 </PermissionSet>

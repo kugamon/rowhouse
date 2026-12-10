@@ -143,7 +143,7 @@
             <li><b>Worked out on the server</b> as the rows are read, so the values are the saved record's; after a save, the rows read back show the new results.</li>
             <li><b>Read only.</b> A formula column cannot be edited, sorted, grouped, filtered, searched or subtotaled. It is exported with the other columns.</li>
             <li><b>Up to 10 formulas a grid</b>, formula columns and formula display rules together, each up to 3,900 characters.</li>
-            <li><b>Hidden stays hidden.</b> A user who cannot read a field the formula uses does not get the column. A formula can also read $User, $Organization and custom settings ($Setup), which no field check covers: put nothing in a grid formula its users should not see.</li>
+            <li><b>Hidden stays hidden.</b> A user who cannot read a field the formula uses does not get the column; that includes the fields a formula field it reads is worked out from. A formula cannot read global variables such as $User.</li>
             <li><b>A row it cannot work out</b> (a division by zero, say) shows a blank cell. Examples and the rules for lookups and percents are in the <a href="/lightning/n/rowhouse__Grid_Guide?rowhouse__page=configure&amp;rowhouse__section=formulas" data-page="configure" data-section="formulas">configuration reference</a>.</li>
           </ul>
         </section>

@@ -28,6 +28,7 @@
          includes it must be rejected or stripped rather than silently applied. -->
     <fieldPermissions><field>Consignment__c.Carrier_Code__c</field><readable>true</readable><editable>false</editable></fieldPermissions>
     <fieldPermissions><field>Consignment__c.Weight__c</field><readable>true</readable><editable>false</editable></fieldPermissions>
+    <fieldPermissions><field>Consignment__c.Shipper_City__c</field><readable>true</readable><editable>false</editable></fieldPermissions>
 
     <!-- Omitted entirely, and that omission is the point: Delivery_Notes__c,
          Handling_Instructions__c, Picked_Up__c, Fuel_Surcharge__c, Contact_Email__c,

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Minutes_Since_Update__c</fullName>
+    <label>Minutes Since Update</label>
+    <type>Number</type>
+    <precision>18</precision>
+    <scale>2</scale>
+    <formula>(NOW() - LastModifiedDate) * 24 * 60</formula>
+    <formulaTreatBlanksAs>BlankAsZero</formulaTreatBlanksAs>
+    <required>false</required>
+    <description>DEVELOPMENT ONLY. A formula field that reads a field no grid shows (Last Modified Date): a formula column that reads this field must have that one read too.</description>
+</CustomField>

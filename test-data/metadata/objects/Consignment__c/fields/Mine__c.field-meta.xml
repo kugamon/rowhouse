@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Mine__c</fullName>
+    <label>My Consignment</label>
+    <type>Checkbox</type>
+    <formula>IF(Pieces__c &gt;= 100, true, OwnerId = $User.Id)</formula>
+    <formulaTreatBlanksAs>BlankAsZero</formulaTreatBlanksAs>
+    <description>DEVELOPMENT ONLY. A formula field that reads a global variable (the running user), and only for consignments of fewer than 100 pieces: a grid formula cannot work that part out.</description>
+</CustomField>

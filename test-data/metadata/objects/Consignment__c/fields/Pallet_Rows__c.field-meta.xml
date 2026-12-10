@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Pallet_Rows__c</fullName>
+    <label>Pallet Rows</label>
+    <type>Number</type>
+    <precision>18</precision>
+    <scale>2</scale>
+    <formula>Pallet_Positions__c / 4</formula>
+    <formulaTreatBlanksAs>BlankAsZero</formulaTreatBlanksAs>
+    <required>false</required>
+    <description>DEVELOPMENT ONLY. A formula field that reads another formula field (Pallet Positions, which reads Pieces): the two-step case for a formula column.</description>
+</CustomField>

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomMetadata xmlns="http://soap.sforce.com/2006/04/metadata"
+                xmlns:xsd="http://www.w3.org/2001/XMLSchema"
+                xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+    <label>Shipped from</label>
+    <protected>false</protected>
+    <values><field>Grid_Configuration__c</field><value xsi:type="xsd:string">Consignment_Ages</value></values>
+    <values><field>Column_Label__c</field><value xsi:type="xsd:string">Shipped from</value></values>
+    <values><field>Formula__c</field><value xsi:type="xsd:string">Shipper_City__c &amp; &quot;, &quot; &amp; Shipper__r.BillingState</value></values>
+    <values><field>Formula_Type__c</field><value xsi:type="xsd:string">text</value></values>
+    <values><field>Sort_Order__c</field><value xsi:type="xsd:double">50</value></values>
+</CustomMetadata>

@@ -16,9 +16,31 @@
  *     does not match), never a failed page;
  *   - about 0.1 ms a row (56 rows in about 5 ms).
  *
+ * FORMULA FIELDS (measured)
+ * A formula that reads a formula field does not read that field's value from
+ * the row: the platform works the field's own formula out again, from the
+ * fields THAT formula reads, down to the last one (a formula field that reads
+ * a formula field needs only the fields at the bottom). getReferencedFields()
+ * lists only the formula field itself, so a row read with just those paths
+ * throws ("retrieved via SOQL without querying the requested field") and the
+ * cell is blank, unless the grid happens to show those fields as columns.
+ * So compile() also lists what each formula field reads, found by building
+ * that field's own formula (describe gives its text) and following it down,
+ * through lookups too. What cannot be followed is left as it was: a formula
+ * field whose text cannot be built, a path through a lookup that can point to
+ * more than one object, a path that crosses more lookups than SOQL allows.
+ * Each part of a formula is worked out only when a row reaches it (IF, CASE),
+ * so such a formula may still have a value for some rows.
+ *   - A formula cannot read a global variable ($User, $Organization, $Setup):
+ *     it does not build. A formula field that reads one is blank wherever a
+ *     row reaches that part. (Built with global variables switched on, $User.Id
+ *     is 15 characters and a record's Id 18, so OwnerId = $User.Id would be
+ *     false for the owner: they stay off.)
+ *
  * What a formula may read is checked here with GridSecurity, every step of a
  * path: a user who cannot read one of them does not get the formula at all
- * (GridConfig.forUser), as with a column on a field they cannot read.
+ * (GridConfig.forUser), as with a column on a field they cannot read. That
+ * includes what its formula fields read.
  */
 public with sharing class GridFormulas {
     /** Formulas one grid may have, columns and rules together: a 2,000-row page stays well inside the CPU limit. */
@@ -35,6 +57,13 @@ public with sharing class GridFormulas {
         'datetime' => FormulaEval.FormulaReturnType.DATETIME,
         'checkbox' => FormulaEval.FormulaReturnType.BOOLEAN
     };
+
+    /** A global variable in a formula's text: $User.Id, $Setup.Limits__c.Maximum__c. */
+    private static final Pattern GLOBAL_VARIABLE = Pattern.compile('\\$[A-Za-z]+\\.');
+    /** How many formula fields deep a formula is followed: a formula field that reads one that reads one, and so on. */
+    private static final Integer MAX_DEPTH = 5;
+    /** The lookups one SOQL path may cross. */
+    private static final Integer MAX_LOOKUPS = 5;
 
     /** A formula, built: the instance and the SOQL paths it reads. */
     public class Compiled {
@@ -63,7 +92,13 @@ public with sharing class GridFormulas {
                 .withFormula(source.trim())
                 .build();
         } catch (Exception e) {
-            throw new GridException('the formula does not work: ' + e.getMessage());
+            throw new GridException(
+                'the formula does not work: ' +
+                    e.getMessage() +
+                    (GLOBAL_VARIABLE.matcher(source).find()
+                        ? ' A grid formula cannot read global variables such as $User.'
+                        : '')
+            );
         }
         for (String path : c.instance.getReferencedFields()) {
             if (path.contains(':')) {
@@ -76,8 +111,159 @@ public with sharing class GridFormulas {
             }
             c.paths.add(path);
         }
+        // What its formula fields read, which the platform works out again (see the header).
+        Set<String> listed = new Set<String>();
+        for (String path : c.paths) {
+            listed.add(path.toLowerCase());
+        }
+        for (String path : new List<String>(c.paths)) {
+            List<String> reads = formulaFieldReads(objectType, path);
+            if (reads != null) {
+                addSources(objectType, reads, c.paths, listed, 1);
+            }
+        }
         c.paths.sort();
         return c;
+    }
+
+    /**
+     * Add the fields at the bottom of what a formula field reads: one that is
+     * itself a formula field is followed down instead of listed, since the
+     * platform does not read it either.
+     */
+    private static void addSources(
+        Schema.SObjectType objectType,
+        List<String> reads,
+        List<String> paths,
+        Set<String> listed,
+        Integer depth
+    ) {
+        for (String path : reads) {
+            List<String> deeper = depth < MAX_DEPTH ? formulaFieldReads(objectType, path) : null;
+            if (deeper != null) {
+                addSources(objectType, deeper, paths, listed, depth + 1);
+            } else if (listed.add(path.toLowerCase())) {
+                paths.add(path);
+            }
+        }
+    }
+
+    /**
+     * The paths a formula field's own formula reads, from the grid's object:
+     * Shipper__r.Rating__c, a formula field on the shipper that reads Tier__c,
+     * gives Shipper__r.Tier__c. Null when the path is not a formula field, or
+     * its formula cannot be built here. A path that SOQL could not select is
+     * left out (a global variable, a lookup to more than one object, too many
+     * lookups, a name describe does not know), so nothing is listed that
+     * would stop the query or the formula.
+     */
+    private static List<String> formulaFieldReads(Schema.SObjectType objectType, String path) {
+        Schema.SObjectField field = fieldAt(objectType, path);
+        if (field == null) {
+            return null;
+        }
+        Schema.DescribeFieldResult d = field.getDescribe();
+        if (!d.isCalculated() || String.isBlank(d.getCalculatedFormula())) {
+            return null;
+        }
+        Schema.SObjectType holder = holderOf(objectType, path);
+        FormulaEval.FormulaInstance own = ownFormula(holder, d);
+        if (own == null) {
+            return null;
+        }
+        String prefix = path.contains('.') ? path.substringBeforeLast('.') + '.' : '';
+        List<String> out = new List<String>();
+        for (String read : own.getReferencedFields()) {
+            String full = prefix + read;
+            if (
+                !read.startsWith('$') &&
+                !read.contains(':') &&
+                full.countMatches('.') <= MAX_LOOKUPS &&
+                fieldAt(objectType, full) != null
+            ) {
+                out.add(full);
+            }
+        }
+        return out;
+    }
+
+    /**
+     * A formula field's own formula, built only to ask what it reads. Global
+     * variables are switched on so that one in the text does not stop it. The
+     * return type is the field's; should the platform want another for it,
+     * each is tried. Null when none builds.
+     */
+    private static FormulaEval.FormulaInstance ownFormula(Schema.SObjectType holder, Schema.DescribeFieldResult d) {
+        List<FormulaEval.FormulaReturnType> types = new List<FormulaEval.FormulaReturnType>{
+            returnTypeOf(d.getType())
+        };
+        for (FormulaEval.FormulaReturnType other : RETURN_TYPES.values()) {
+            if (!types.contains(other)) {
+                types.add(other);
+            }
+        }
+        types.add(FormulaEval.FormulaReturnType.TIME);
+        for (FormulaEval.FormulaReturnType type : types) {
+            try {
+                return Formula.builder()
+                    .withType(holder)
+                    .withReturnType(type)
+                    .withFormula(d.getCalculatedFormula())
+                    .withGlobalVariables(FormulaEval.FormulaGlobal.values())
+                    .build();
+            } catch (Exception e) {
+                continue; // another type, or none: the formula is then left as it was
+            }
+        }
+        return null;
+    }
+
+    private static FormulaEval.FormulaReturnType returnTypeOf(Schema.DisplayType type) {
+        switch on type {
+            when BOOLEAN {
+                return FormulaEval.FormulaReturnType.BOOLEAN;
+            }
+            when DATE {
+                return FormulaEval.FormulaReturnType.DATE;
+            }
+            when DATETIME {
+                return FormulaEval.FormulaReturnType.DATETIME;
+            }
+            when TIME {
+                return FormulaEval.FormulaReturnType.TIME;
+            }
+            when CURRENCY, DOUBLE, INTEGER, LONG, PERCENT {
+                return FormulaEval.FormulaReturnType.DECIMAL;
+            }
+            when else {
+                return FormulaEval.FormulaReturnType.STRING;
+            }
+        }
+    }
+
+    /** The object a path's last field is on, through its lookups; null when a step is not a lookup to one object. */
+    private static Schema.SObjectType holderOf(Schema.SObjectType objectType, String path) {
+        Schema.SObjectType current = objectType;
+        List<String> steps = path.split('\\.');
+        for (Integer i = 0; i < steps.size() - 1; i++) {
+            Schema.SObjectField lookup = lookupNamed(current, steps[i]);
+            List<Schema.SObjectType> targets = lookup == null
+                ? new List<Schema.SObjectType>()
+                : lookup.getDescribe().getReferenceTo();
+            if (targets.size() != 1) {
+                return null;
+            }
+            current = targets[0];
+        }
+        return current;
+    }
+
+    /** The field a path ends at, or null when describe does not know the path. */
+    private static Schema.SObjectField fieldAt(Schema.SObjectType objectType, String path) {
+        Schema.SObjectType holder = holderOf(objectType, path);
+        return holder == null
+            ? null
+            : GridDescribe.fieldOrNull(holder, path.contains('.') ? path.substringAfterLast('.') : path);
     }
 
     /**
