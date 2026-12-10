@@ -30,6 +30,8 @@
  *                  does (the configuration's Show Row Numbers)
  *     refNames:    { [recordId]: name } for lookup and owner cells
  *     configName:  the grid configuration, which lookup editors search through
+ *     lookupScope: { parentLink, parentId, recordId } the parent of this
+ *                  grid's rows, which a lookup editor sends with its search
  *     displayRules: conditional formats from the server, in order
  *     formatToday: the day TODAY stands for in them (YYYY-MM-DD), or null
  *                  for the day they were first read
@@ -1776,6 +1778,11 @@ export default class GridTable extends NavigationMixin(LightningElement) {
     /** The grid configuration, which a lookup editor searches through. */
     get configName() {
         return this._config.configName;
+    }
+
+    /** The parent of this grid's rows, which a lookup editor sends with its search. */
+    get lookupScope() {
+        return this._config.lookupScope || null;
     }
 
     /** The grid's object, for Salesforce's own lookup on a filtered lookup. */

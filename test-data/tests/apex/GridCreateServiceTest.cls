@@ -363,4 +363,118 @@ private class GridCreateServiceTest {
         System.assertEquals(false, GridCreateService.neededOnCreate(Consignment__c.Delivered__c));
         System.assertEquals(0, GridCreateService.recordTypesFor(Consignment__c.SObjectType));
     }
+
+    // ------------------------------------------- a field that can only be set as the record is made
+
+    /**
+     * A freight service priced in two price books. Made by the suite's own
+     * user: a standard user may read products and price books, not make them.
+     */
+    private static Map<String, Id> pricedInTwoBooks() {
+        Product2 freight = new Product2(Name = 'Pallet Freight, Zone 1', IsActive = true);
+        insert freight;
+        Pricebook2 wholesale = new Pricebook2(Name = 'Wholesale 2026', IsActive = true);
+        Pricebook2 retail = new Pricebook2(Name = 'Retail 2026', IsActive = true);
+        insert new List<Pricebook2>{ wholesale, retail };
+        insert new PricebookEntry(
+            Pricebook2Id = Test.getStandardPricebookId(),
+            Product2Id = freight.Id,
+            UnitPrice = 240,
+            IsActive = true
+        );
+        PricebookEntry atWholesale = new PricebookEntry(
+            Pricebook2Id = wholesale.Id,
+            Product2Id = freight.Id,
+            UnitPrice = 205,
+            IsActive = true
+        );
+        PricebookEntry atRetail = new PricebookEntry(
+            Pricebook2Id = retail.Id,
+            Product2Id = freight.Id,
+            UnitPrice = 240,
+            IsActive = true
+        );
+        insert new List<PricebookEntry>{ atWholesale, atRetail };
+        return new Map<String, Id>{
+            'wholesale' => wholesale.Id,
+            'atWholesale' => atWholesale.Id,
+            'atRetail' => atRetail.Id
+        };
+    }
+
+    @IsTest
+    static void aNewRowSetsAFieldThatCanOnlyBeSetAsTheRecordIsMade() {
+        Map<String, Id> ids = pricedInTwoBooks();
+        System.runAs(GridTestUsers.fullUser()) {
+            Account acme = new Account(Name = 'Casco Bay Marine');
+            insert acme;
+            Opportunity spring = new Opportunity(
+                Name = 'Casco Bay Marine, spring freight',
+                AccountId = acme.Id,
+                StageName = 'Prospecting',
+                CloseDate = Date.today().addDays(30)
+            );
+            insert spring;
+            GridConfig.Definition def = GridConfig.forUser('Opportunity_Products');
+            Map<String, Object> newRow = GridCreateService.newRowFor(def, null, null, spring.Id);
+            System.assertEquals(
+                true,
+                newRow.get('inline'),
+                'Its required fields are columns; the page fills in the opportunity.'
+            );
+
+            GridCreateService.Result result = GridCreateService.create(
+                'Opportunity_Products',
+                new List<Map<String, Object>>{
+                    row(
+                        'first',
+                        new Map<String, Object>{
+                            'PricebookEntryId' => ids.get('atWholesale'),
+                            'Quantity' => 12,
+                            'UnitPrice' => 205
+                        }
+                    )
+                },
+                null,
+                null,
+                spring.Id
+            );
+            System.assert(result.rows[0].success, String.valueOf(result.rows[0].errors));
+            OpportunityLineItem made = [
+                SELECT OpportunityId, PricebookEntryId, Quantity, Opportunity.Pricebook2Id
+                FROM OpportunityLineItem
+                WHERE Id = :result.rows[0].recordId
+            ];
+            System.assertEquals(spring.Id, made.OpportunityId);
+            System.assertEquals(ids.get('atWholesale'), made.PricebookEntryId);
+            System.assertEquals(
+                ids.get('wholesale'),
+                made.Opportunity.Pricebook2Id,
+                'The first product sets the price book.'
+            );
+
+            // An entry of another price book is Salesforce's to refuse, on its row.
+            GridCreateService.Result other = GridCreateService.create(
+                'Opportunity_Products',
+                new List<Map<String, Object>>{
+                    row(
+                        'second',
+                        new Map<String, Object>{
+                            'PricebookEntryId' => ids.get('atRetail'),
+                            'Quantity' => 1,
+                            'UnitPrice' => 240
+                        }
+                    )
+                },
+                null,
+                null,
+                spring.Id
+            );
+            System.assertEquals(false, other.rows[0].success, 'Retail is not this opportunity\'s price book.');
+            System.assert(
+                String.valueOf(other.rows[0].errors).containsIgnoreCase('pricebook'),
+                String.valueOf(other.rows[0].errors)
+            );
+        }
+    }
 }

@@ -359,12 +359,22 @@ public with sharing class GridController {
 
     /**
      * Records a lookup cell can point to, for the typeahead: [{ id, name, kind, object }].
-     * The field must be an editable lookup or owner column of this grid (HR-6).
+     * The field must be a lookup or owner column of this grid that the user
+     * may set, on a record or on a new row (HR-6). A child table sends its tab
+     * and parent row, a grid on a record page its record: a search of price
+     * book entries keeps to that parent's price book.
      */
     @AuraEnabled
-    public static List<Map<String, String>> searchLookup(String configName, String field, String term) {
+    public static List<Map<String, String>> searchLookup(
+        String configName,
+        String field,
+        String term,
+        String parentLink,
+        String parentId,
+        String recordId
+    ) {
         try {
-            return GridLookup.search(configName, field, term);
+            return GridLookup.search(configName, field, term, parentLink, parentId, recordId);
         } catch (Exception e) {
             throw auraError(e);
         }
@@ -373,7 +383,7 @@ public with sharing class GridController {
     /**
      * The name of a record a lookup cell now points to: one chosen in
      * Salesforce's own lookup (a filtered lookup) or created from its New
-     * item. The field must be an editable lookup column of this grid (HR-6).
+     * item. The field must be a lookup column of this grid that the user may set (HR-6).
      */
     @AuraEnabled
     public static String lookupName(String configName, String field, String recordId) {
@@ -387,7 +397,7 @@ public with sharing class GridController {
     /**
      * The records with exactly these names, for names pasted or imported into
      * a lookup column: { lower-case name: [{ id, name }] }. The field must be
-     * an editable lookup or owner column of this grid (HR-6).
+     * a lookup or owner column of this grid that the user may set (HR-6).
      */
     @AuraEnabled
     public static Map<String, List<Map<String, String>>> findLookupNames(

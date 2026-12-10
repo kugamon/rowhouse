@@ -239,7 +239,7 @@ private class GridSharingTest {
         String secretName;
         String sharedName;
         System.runAs(peer()) {
-            found = GridController.searchLookup('Freight_Claims', 'Related_Claim__c', 'Casco Bay');
+            found = GridController.searchLookup('Freight_Claims', 'Related_Claim__c', 'Casco Bay', null, null, null);
             named = GridController.findLookupNames(
                 'Freight_Claims',
                 'Related_Claim__c',

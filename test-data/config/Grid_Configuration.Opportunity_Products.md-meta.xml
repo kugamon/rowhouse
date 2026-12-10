@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomMetadata xmlns="http://soap.sforce.com/2006/04/metadata"
+                xmlns:xsd="http://www.w3.org/2001/XMLSchema"
+                xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+    <!-- On an Opportunity record page, its products. Price Book Entry can be set only as a line item is created. -->
+    <label>Opportunity Products</label>
+    <protected>false</protected>
+    <values><field>Object_API_Name__c</field><value xsi:type="xsd:string">OpportunityLineItem</value></values>
+    <values><field>Page_Size__c</field><value xsi:type="xsd:double">200</value></values>
+    <values><field>Default_Sort_Field__c</field><value xsi:type="xsd:string">CreatedDate</value></values>
+    <values><field>Default_Sort_Direction__c</field><value xsi:type="xsd:string">asc</value></values>
+    <values><field>Allow_Inline_Edit__c</field><value xsi:type="xsd:boolean">true</value></values>
+    <values><field>Allow_New_Records__c</field><value xsi:type="xsd:boolean">true</value></values>
+    <values><field>Allow_CSV_Export__c</field><value xsi:type="xsd:boolean">true</value></values>
+    <values><field>Record_Page_Field__c</field><value xsi:type="xsd:string">OpportunityId</value></values>
+    <values><field>Show_Row_Numbers__c</field><value xsi:type="xsd:boolean">true</value></values>
+</CustomMetadata>

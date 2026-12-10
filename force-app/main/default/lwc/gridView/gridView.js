@@ -1494,6 +1494,14 @@ export default class GridView extends NavigationMixin(LightningElement) {
             level: this.level,
             refNames: this.refNames,
             configName: this._configName,
+            // Whose rows these are, for a lookup search the parent narrows
+            // (a line item's price book entries): a child table's tab and
+            // parent row, or the record of the page the grid is on.
+            lookupScope: {
+                parentLink: this._parent ? this._parent.link : null,
+                parentId: this._parent ? this._parent.id : null,
+                recordId: this._parent ? null : this._recordId || null
+            },
             // A filtered lookup is edited on the row's record with Salesforce's own lookup.
             objectApiName: d.objectApiName || null,
             // Conditional formats, checked on the server.

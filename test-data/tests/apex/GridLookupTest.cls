@@ -278,4 +278,201 @@ private class GridLookupTest {
             System.assertEquals(0, GridLookup.namesFor('Consignments', 'Shipper__c', new List<String>()).size());
         }
     }
+
+    // ------------------------------------------- a lookup set only on a new record; price book entries
+
+    /**
+     * Two freight services, each with a standard price; Pallet Freight, Zone 1
+     * also in the Wholesale and Retail price books, and Zone 2 in Wholesale
+     * with an entry that is not active. Made by the suite's own user: a
+     * standard user may read products and price books, not make them.
+     */
+    private static Map<String, Id> priceBookEntries() {
+        Product2 zone1 = new Product2(Name = 'Pallet Freight, Zone 1', IsActive = true);
+        Product2 zone2 = new Product2(Name = 'Pallet Freight, Zone 2', IsActive = true);
+        insert new List<Product2>{ zone1, zone2 };
+        Pricebook2 wholesale = new Pricebook2(Name = 'Wholesale 2026', IsActive = true);
+        Pricebook2 retail = new Pricebook2(Name = 'Retail 2026', IsActive = true);
+        insert new List<Pricebook2>{ wholesale, retail };
+        Id standard = Test.getStandardPricebookId();
+        insert new List<PricebookEntry>{
+            new PricebookEntry(Pricebook2Id = standard, Product2Id = zone1.Id, UnitPrice = 240, IsActive = true),
+            new PricebookEntry(Pricebook2Id = standard, Product2Id = zone2.Id, UnitPrice = 310, IsActive = true)
+        };
+        PricebookEntry zone1Wholesale = new PricebookEntry(
+            Pricebook2Id = wholesale.Id,
+            Product2Id = zone1.Id,
+            UnitPrice = 205,
+            IsActive = true
+        );
+        PricebookEntry zone1Retail = new PricebookEntry(
+            Pricebook2Id = retail.Id,
+            Product2Id = zone1.Id,
+            UnitPrice = 240,
+            IsActive = true
+        );
+        PricebookEntry zone2Wholesale = new PricebookEntry(
+            Pricebook2Id = wholesale.Id,
+            Product2Id = zone2.Id,
+            UnitPrice = 265,
+            IsActive = false
+        );
+        insert new List<PricebookEntry>{ zone1Wholesale, zone1Retail, zone2Wholesale };
+        return new Map<String, Id>{
+            'wholesale' => wholesale.Id,
+            'zone1Wholesale' => zone1Wholesale.Id,
+            'zone1Retail' => zone1Retail.Id,
+            'zone2Wholesale' => zone2Wholesale.Id
+        };
+    }
+
+    private static Opportunity opportunity(String name, Id priceBook) {
+        Account a = new Account(Name = 'Casco Bay Marine');
+        insert a;
+        Opportunity o = new Opportunity(
+            Name = name,
+            AccountId = a.Id,
+            StageName = 'Prospecting',
+            CloseDate = Date.today().addDays(30),
+            Pricebook2Id = priceBook
+        );
+        insert o;
+        return o;
+    }
+
+    private static Map<Id, Map<String, String>> byId(List<Map<String, String>> found) {
+        Map<Id, Map<String, String>> out = new Map<Id, Map<String, String>>();
+        for (Map<String, String> r : found) {
+            out.put((Id) r.get('id'), r);
+        }
+        return out;
+    }
+
+    @IsTest
+    static void aLookupThatCanOnlyBeSetOnANewRecordIsSearchedAndNamed() {
+        Map<String, Id> ids = priceBookEntries();
+        System.runAs(GridTestUsers.fullUser()) {
+            GridConfig.Column entry;
+            for (GridConfig.Column c : GridConfig.forUser('Opportunity_Products').columns) {
+                if (c.field == 'PricebookEntryId') {
+                    entry = c;
+                }
+            }
+            System.assertEquals(
+                false,
+                entry.editable,
+                'Salesforce lets a line item take its entry only as it is made.'
+            );
+            System.assertEquals(true, entry.creatable, 'So a new row offers the cell.');
+            Map<Id, Map<String, String>> found = byId(
+                GridLookup.search('Opportunity_Products', 'PricebookEntryId', 'Zone 1')
+            );
+            System.assert(found.containsKey(ids.get('zone1Wholesale')), 'A new row can search it: ' + found);
+            System.assertEquals(
+                'Pallet Freight, Zone 1',
+                GridLookup.nameOf('Opportunity_Products', 'PricebookEntryId', ids.get('zone1Retail'))
+            );
+            Map<String, List<Map<String, String>>> named = GridLookup.namesFor(
+                'Opportunity_Products',
+                'PricebookEntryId',
+                new List<String>{ 'Pallet Freight, Zone 2' }
+            );
+            System.assert(named.containsKey('pallet freight, zone 2'), 'An import or a paste can name it: ' + named);
+        }
+    }
+
+    @IsTest
+    static void priceBookEntriesAreActiveOnesAndSayTheirPriceBook() {
+        Map<String, Id> ids = priceBookEntries();
+        System.runAs(GridTestUsers.fullUser()) {
+            List<Map<String, String>> listed = GridLookup.search(
+                'Opportunity_Products',
+                'PricebookEntryId',
+                'Pallet Freight'
+            );
+            Map<Id, Map<String, String>> found = byId(listed);
+            System.assertEquals(4, listed.size(), 'Three of Zone 1 and Zone 2\'s standard price: ' + listed);
+            System.assert(!found.containsKey(ids.get('zone2Wholesale')), 'An entry that is not active is not offered.');
+            System.assertEquals('Wholesale 2026', found.get(ids.get('zone1Wholesale')).get('detail'));
+            System.assertEquals('Retail 2026', found.get(ids.get('zone1Retail')).get('detail'));
+            System.assertEquals('Pallet Freight, Zone 1', found.get(ids.get('zone1Retail')).get('name'));
+            System.assertEquals('PricebookEntry', found.get(ids.get('zone1Retail')).get('object'));
+            // Entries of one name come in their price books' order.
+            List<Id> zone1 = new List<Id>();
+            for (Map<String, String> r : listed) {
+                if (r.get('detail') == 'Retail 2026' || r.get('detail') == 'Wholesale 2026') {
+                    zone1.add((Id) r.get('id'));
+                }
+            }
+            System.assertEquals(new List<Id>{ ids.get('zone1Retail'), ids.get('zone1Wholesale') }, zone1);
+        }
+    }
+
+    @IsTest
+    static void onAnOpportunityWithAPriceBookOnlyItsEntriesAreOffered() {
+        Map<String, Id> ids = priceBookEntries();
+        System.runAs(GridTestUsers.fullUser()) {
+            Opportunity priced = opportunity('Casco Bay Marine, spring freight', ids.get('wholesale'));
+            List<Map<String, String>> found = GridLookup.search(
+                'Opportunity_Products',
+                'PricebookEntryId',
+                'Pallet Freight',
+                null,
+                null,
+                priced.Id
+            );
+            System.assertEquals(1, found.size(), 'Zone 1 in Wholesale; Zone 2 is not active there: ' + found);
+            System.assertEquals(ids.get('zone1Wholesale'), (Id) found[0].get('id'));
+            System.assertEquals('Wholesale 2026', found[0].get('detail'));
+
+            // The controller passes the page's record on.
+            System.assertEquals(
+                1,
+                GridController.searchLookup(
+                        'Opportunity_Products',
+                        'PricebookEntryId',
+                        'Pallet Freight',
+                        null,
+                        null,
+                        priced.Id
+                    )
+                    .size()
+            );
+        }
+    }
+
+    @IsTest
+    static void anOpportunityWithoutAPriceBookIsOfferedEveryPriceBooksEntries() {
+        priceBookEntries();
+        System.runAs(GridTestUsers.fullUser()) {
+            Opportunity open = opportunity('Casco Bay Marine, summer freight', null);
+            System.assertEquals(
+                4,
+                GridLookup.search('Opportunity_Products', 'PricebookEntryId', 'Pallet Freight', null, null, open.Id)
+                    .size(),
+                'Its first product sets its price book.'
+            );
+        }
+    }
+
+    @IsTest
+    static void aPageRecordThatIsNotTheGridsIsRefused() {
+        priceBookEntries();
+        System.runAs(GridTestUsers.fullUser()) {
+            Account other = new Account(Name = 'Quabbin Supply');
+            insert other;
+            try {
+                GridLookup.search('Opportunity_Products', 'PricebookEntryId', 'Pallet', null, null, other.Id);
+                System.assert(false, 'An account is not what Opportunity Products belong to.');
+            } catch (GridException e) {
+                System.assert(e.getMessage().contains('this page shows'), e.getMessage());
+            }
+            // Any other lookup never reads the page's record, so it asks nothing of it.
+            System.assertEquals(
+                1,
+                GridLookup.search('Consignments', 'Shipper__c', 'Quabbin Sup', null, null, other.Id).size(),
+                'Found by name, whatever the page.'
+            );
+        }
+    }
 }

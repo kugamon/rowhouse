@@ -5,7 +5,10 @@
  * matches (ARIA 1.2 combobox with aria-activedescendant, so focus stays in the
  * box while arrows move through the matches). The search runs on the server
  * (GridController.searchLookup), in user mode, against the named grid's
- * column: only records the user can see, never another object (HR-6).
+ * column: only records the user can see, never another object (HR-6). With
+ * `scope` (the parent of the grid's rows), the server can keep a search to
+ * what that parent accepts: a line item's price book entries are its
+ * opportunity's price book's, and each says which price book it is in.
  *
  * Keys: Arrow Down / Up move through the matches, Enter chooses one, Escape
  * cancels. Clearing the box and pressing Enter clears the lookup. Leaving
@@ -60,6 +63,12 @@ export default class CellLookup extends LightningElement {
     /** The grid configuration and column the search is run for. */
     @api configName;
     @api field;
+    /**
+     * The parent of the grid's rows, { parentLink, parentId, recordId }: a
+     * child table's tab and parent row, or the record of the page the grid
+     * is on. Sent with the search; the server checks it against the grid.
+     */
+    @api scope;
     /** In a form: Tab commits and focus moves on. */
     @api tabLeaves = false;
     /** The character the user typed on the cell to start editing: the search so far. */
@@ -189,6 +198,13 @@ export default class CellLookup extends LightningElement {
         }));
     }
 
+    /** The grid's parent, as the search sends it; nothing where there is none. */
+    get scopeParams() {
+        const s = this.scope;
+        if (!s || typeof s !== 'object') return {};
+        return { parentLink: s.parentLink || null, parentId: s.parentId || null, recordId: s.recordId || null };
+    }
+
     /** What the list offers, in order: the matches, then the New items. */
     get entries() {
         return this.results.concat(this.newItems);
@@ -226,6 +242,8 @@ export default class CellLookup extends LightningElement {
                 : (this.icons && r.object && this.icons[r.object]) || ICONS[r.kind] || 'standard:record',
             iconSize: r.isNew ? 'x-small' : 'small',
             showKind: !r.isNew,
+            // Under the name: what it is and, for a price book entry, its price book.
+            meta: r.detail ? `${r.kind} • ${r.detail}` : r.kind,
             selected: i === this.activeIndex ? 'true' : 'false',
             cls:
                 'slds-media slds-listbox__option slds-listbox__option_entity' +
@@ -277,7 +295,7 @@ export default class CellLookup extends LightningElement {
         this.status = 'Searching…';
         const asked = this.ownerSearch
             ? searchOwners({ configName: this.configName, term })
-            : searchLookup({ configName: this.configName, field: this.field, term });
+            : searchLookup({ configName: this.configName, field: this.field, term, ...this.scopeParams });
         return asked
             .then(found => {
                 if (token !== this._search.token) return;
