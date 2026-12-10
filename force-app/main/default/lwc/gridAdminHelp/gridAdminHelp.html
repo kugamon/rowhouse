@@ -147,10 +147,15 @@
             <dl class="rh-help-list">
                 <dt>Meaning</dt>
                 <dd>What the highlight means, as the Display Key shows it to users.</dd>
+                <dt>Field</dt>
+                <dd>
+                    What the rule tests: a field of the object, or one of the grid's formula or child total columns,
+                    listed first. A cell rule colors that column's cell.
+                </dd>
                 <dt>Condition</dt>
                 <dd>
-                    Equals, greater than, Between and the rest; a field compared with another field of the record; or
-                    Formula is true.
+                    Equals, greater than, Between and the rest; compared with a value, or with another field or column
+                    of the same kind; or Formula is true.
                 </dd>
                 <dt>Look, Applies to</dt>
                 <dd>The highlight, on the cell or on the whole row.</dd>
@@ -163,8 +168,8 @@
             <div class="rh-call">
                 <span class="rh-call-k">Tip</span>
                 <p>
-                    Rules follow an edit before it's saved. A formula rule is worked out on the server, so it changes
-                    after a save.
+                    Rules follow an edit before it's saved. A formula rule, and a rule on a formula or child total
+                    column, follow the saved record, so they change after a save.
                 </p>
             </div>
         </template>

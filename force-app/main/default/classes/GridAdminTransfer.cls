@@ -363,7 +363,9 @@ public with sharing class GridAdminTransfer {
             }
         }
 
-        // Record names: the file's where free, otherwise the save names them.
+        // Record names: the file's where free, otherwise the save names them. A rule
+        // on a formula or child total column follows the column to the name it gets.
+        GridAdmin.holdColumnReferences(d);
         for (GridAdmin.ColumnDraft x : d.columns) {
             x.name = kept(x.name, taken.columns);
         }

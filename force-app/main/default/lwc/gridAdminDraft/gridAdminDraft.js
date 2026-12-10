@@ -196,6 +196,70 @@ export function isFormulaColumn(column) {
     return Boolean(column) && column.formula !== null && column.formula !== undefined;
 }
 
+// ------------------------------------------------- rules on what the grid works out
+
+/**
+ * How a display rule names a formula or child total column that has no API
+ * name yet: this, then the column's key. The server gives the rule the name
+ * the column is saved under (GridAdmin.COLUMN_REFERENCE).
+ */
+export const COLUMN_REFERENCE = '@';
+
+/** How a column names itself to a rule: its API name once saved, the reference until then. */
+export function columnReference(column) {
+    return column.name || `${COLUMN_REFERENCE}${column.key || column._key}`;
+}
+
+/**
+ * The formula and child total columns a display rule can test besides a
+ * field: those that are on. Each is { ref, label, type, kind }: `ref` is how a
+ * rule names it, `kind` 'formula' or 'childTotal'. A child total's heading and
+ * type depend on its child table's fields, which the caller knows: `describe`
+ * is { label(column), type(column) } for them.
+ */
+export function workedOutColumns(columns, describe = {}) {
+    return (columns || [])
+        .filter(c => !c.inactive && (isFormulaColumn(c) || isChildTotalColumn(c)))
+        .map(c => {
+            const total = isChildTotalColumn(c);
+            const fallback = total ? 'Child total' : 'Formula column';
+            return {
+                ref: columnReference(c),
+                label: c.columnLabel || (total && describe.label ? describe.label(c) : '') || fallback,
+                type: total ? (describe.type && describe.type(c)) || 'number' : c.formulaType || 'text',
+                kind: total ? 'childTotal' : 'formula'
+            };
+        });
+}
+
+/**
+ * The one of those a rule's Field or Compare Field names, or null: by its
+ * reference, in any case, or by the column's key (_fx_ or _ct_ and its API
+ * name), which a rule saved in Setup may hold.
+ */
+export function workedOutColumn(name, list) {
+    if (!name) return null;
+    const wanted = String(name)
+        .toLowerCase()
+        .replace(/^_(fx|ct)_/, '');
+    return (list || []).find(w => w.ref.toLowerCase() === wanted) || null;
+}
+
+/** The rules, with a column that has gone no longer named by any of them. */
+export function withoutColumnReference(rules, ref) {
+    const gone = String(ref).toLowerCase();
+    const names = value => Boolean(value) && String(value).toLowerCase() === gone;
+    return (rules || []).map(r =>
+        names(r.field) || names(r.compareField)
+            ? {
+                  ...r,
+                  field: names(r.field) ? null : r.field,
+                  compareField: names(r.compareField) ? null : r.compareField
+              }
+            : r
+    );
+}
+
 // ---------------------------------------------------------------- the default sort
 
 /** The sort a grid opens with, every level of it: [{ field, direction }], the first first. */
@@ -457,7 +521,13 @@ export function toServer(draft) {
     };
     const out = { config: strip(draft.config) };
     LISTS.forEach(list => {
-        out[list] = (draft[list] || []).map(strip);
+        out[list] = (draft[list] || []).map(item => {
+            const sent = strip(item);
+            // A formula or child total column with no API name yet: its key, by which a rule may name it.
+            if (list === 'columns' && !item.name && (isFormulaColumn(item) || isChildTotalColumn(item)))
+                sent.key = item.key || item._key;
+            return sent;
+        });
     });
     return out;
 }

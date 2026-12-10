@@ -544,6 +544,183 @@ private class GridFormulasTest {
         }
     }
 
+    /** A display rule in memory; `field` and `compare` name a field, or a formula column by its Grid Column's API name. */
+    private static Grid_Display_Rule__mdt ruleOn(
+        String name,
+        String field,
+        String operator,
+        String value,
+        String compare,
+        String style,
+        String applyTo
+    ) {
+        return new Grid_Display_Rule__mdt(
+            DeveloperName = name,
+            MasterLabel = name,
+            Field_API_Name__c = field,
+            Operator__c = operator,
+            Value__c = value,
+            Compare_Field__c = compare,
+            Style__c = style,
+            Apply_To__c = applyTo,
+            Inactive__c = false
+        );
+    }
+
+    private static List<Grid_Column__mdt> cartonColumns() {
+        return new List<Grid_Column__mdt>{
+            column('Name', 10),
+            formula('Fx_Double', 'Cartons', 'Pieces__c * 2', 'number', 20),
+            formula('Fx_Half', 'Half loads', 'Pieces__c / 2', 'number', 30),
+            formula('Fx_Label', 'Docket', 'Name & "!"', 'text', 40),
+            column('Weight__c', 50)
+        };
+    }
+
+    @IsTest
+    static void aRuleTestsAFormulaColumn() {
+        System.runAs(GridTestUsers.fullUser()) {
+            Grid_Display_Rule__mdt colored = new Grid_Display_Rule__mdt(
+                DeveloperName = 'Colors_Cartons',
+                MasterLabel = 'More than three pieces',
+                Field_API_Name__c = 'Fx_Double',
+                Formula__c = 'Pieces__c > 3',
+                Style__c = 'icon_warning',
+                Apply_To__c = 'cell',
+                Inactive__c = false
+            );
+            Grid_Display_Rule__mdt ranged = new Grid_Display_Rule__mdt(
+                DeveloperName = 'By_Key',
+                MasterLabel = 'A few cartons',
+                Field_API_Name__c = '_fx_Fx_Double',
+                Operator__c = 'between',
+                Value__c = '0',
+                Value_To__c = ' 3 ',
+                Style__c = 'text_gray',
+                Apply_To__c = 'row',
+                Inactive__c = false
+            );
+            GridConfig.Definition def = build(
+                cartonColumns(),
+                new List<Grid_Display_Rule__mdt>{
+                    ruleOn('By_Name', 'Fx_Double', 'greater_than', ' 5 ', null, 'fill_green', 'cell'),
+                    ranged,
+                    ruleOn('With_Field', 'fx_double', 'greater_than', null, 'Weight__c', 'bold', 'cell'),
+                    ruleOn('Field_With', 'Weight__c', 'less_than', null, 'Fx_Double', 'bold', 'cell'),
+                    ruleOn('Two_Columns', 'Fx_Double', 'greater_than', null, 'Fx_Half', 'fill_amber', 'cell'),
+                    ruleOn('Bar', 'Fx_Double', 'greater_than', '0', null, 'data_bar', 'cell'),
+                    ruleOn('Docket_Text', 'Fx_Label', 'contains', 'boat', null, 'bold', 'cell'),
+                    colored
+                }
+            );
+            System.assertEquals(new List<String>(), def.warnings);
+            Map<String, GridConfig.DisplayRule> rules = new Map<String, GridConfig.DisplayRule>();
+            for (GridConfig.DisplayRule r : def.displayRules) {
+                rules.put(r.name, r);
+            }
+            System.assertEquals(8, rules.size());
+            GridConfig.DisplayRule byName = rules.get('By_Name');
+            System.assertEquals(
+                '_fx_Fx_Double',
+                byName.field,
+                'The column\'s key, which the rows carry its value under.'
+            );
+            System.assertEquals('number', byName.type, 'The column\'s Formula Type.');
+            System.assertEquals('5', byName.value);
+            System.assert(!byName.isFormula, 'It tests the column\'s value: no formula of its own.');
+            System.assertEquals('_fx_Fx_Double', rules.get('By_Key').field);
+            System.assertEquals('3', rules.get('By_Key').valueTo);
+            System.assertEquals('Weight__c', rules.get('With_Field').compareField);
+            System.assertEquals('_fx_Fx_Double', rules.get('With_Field').field, 'In any case, as a field name is.');
+            System.assertEquals('_fx_Fx_Double', rules.get('Field_With').compareField);
+            System.assertEquals('number', rules.get('Field_With').compareType);
+            System.assertEquals('_fx_Fx_Half', rules.get('Two_Columns').compareField);
+            System.assertEquals('data_bar', rules.get('Bar').style);
+            System.assertEquals('text', rules.get('Docket_Text').type);
+            System.assertEquals(
+                '_fx_Fx_Double',
+                rules.get('Colors_Cartons').field,
+                'A formula rule colors a formula column\'s cell, named as a rule names it.'
+            );
+            System.assertEquals(
+                new List<String>{ 'Name', 'Weight__c' },
+                def.fieldNames(),
+                'A formula column is no field to read for a rule either.'
+            );
+            Map<String, Object> boat = rowsOf(def).get('Boat fittings, Rockland');
+            System.assertEquals(8, Decimal.valueOf((String) boat.get('_fx_Fx_Double')), 'What the rule tests.');
+            System.assertEquals(new List<String>{ 'Colors_Cartons' }, boat.get('_rules'));
+        }
+    }
+
+    @IsTest
+    static void aRuleOnAFormulaColumnThatCannotWorkSaysWhy() {
+        System.runAs(GridTestUsers.fullUser()) {
+            GridConfig.Definition def = build(
+                cartonColumns(),
+                new List<Grid_Display_Rule__mdt>{
+                    ruleOn('Text_Test', 'Fx_Double', 'contains', '5', null, 'bold', 'cell'),
+                    ruleOn('Text_Bar', 'Fx_Label', 'equals', 'x', null, 'data_bar', 'cell'),
+                    ruleOn('Other_Kind', 'Fx_Double', 'equals', null, 'Name', 'bold', 'cell'),
+                    ruleOn('Itself', 'Fx_Double', 'equals', null, '_fx_Fx_Double', 'bold', 'cell'),
+                    ruleOn('No_Value', 'Fx_Double', 'greater_than', null, null, 'bold', 'cell'),
+                    ruleOn('No_Column', 'Fx_Missing', 'equals', '1', null, 'bold', 'row')
+                }
+            );
+            System.assertEquals(0, def.displayRules.size(), String.valueOf(def.displayRules));
+            System.assertEquals(6, def.warnings.size(), String.valueOf(def.warnings));
+            Map<String, String> why = new Map<String, String>();
+            for (String warning : def.warnings) {
+                why.put(warning.substringBetween('Display rule ', ' was skipped'), warning);
+            }
+            System.assert(why.get('Text_Test').contains('does not apply to Cartons'), why.get('Text_Test'));
+            System.assert(
+                why.get('Text_Bar').contains('a data bar shows a number, and Docket is a text'),
+                why.get('Text_Bar')
+            );
+            System.assert(why.get('Other_Kind').contains('are not the same kind'), why.get('Other_Kind'));
+            System.assert(why.get('Itself').contains('compares Cartons with itself'), why.get('Itself'));
+            System.assert(why.get('No_Value').contains('it has no Value'), why.get('No_Value'));
+            System.assert(why.get('No_Column').contains('Fx_Missing'), why.get('No_Column'));
+        }
+    }
+
+    @IsTest
+    static void aRuleOnAFormulaColumnGoesWhenTheColumnDoes() {
+        // The fixture grid Consignment_Ages: every formula column reads a field
+        // Freight_Limited_Access cannot, so that user gets none of them, and no
+        // rule that would show by its color what one of them holds.
+        Set<String> wanted = new Set<String>{
+            'Consignment_Ages_Over_A_Day',
+            'Consignment_Ages_Rows_Bar',
+            'Consignment_Ages_More_Rows',
+            'Consignment_Ages_Has_Shipper'
+        };
+        Set<String> full = new Set<String>();
+        Set<String> limited = new Set<String>();
+        System.runAs(GridTestUsers.fullUser()) {
+            GridConfig.Definition def = GridConfig.forUser('Consignment_Ages');
+            for (GridConfig.DisplayRule r : def.displayRules) {
+                full.add(r.name);
+                if (r.name == 'Consignment_Ages_More_Rows') {
+                    System.assertEquals('_fx_Consignment_Ages_Rows_Needed', r.field);
+                    System.assertEquals('Pieces__c', r.compareField);
+                }
+                if (r.name == 'Consignment_Ages_Has_Shipper') {
+                    System.assertEquals('_fx_Consignment_Ages_Shipped_From', r.field);
+                }
+            }
+            System.assert(def.fieldNames().contains('Pieces__c'), 'The field a rule compares a column with is read.');
+        }
+        System.runAs(GridTestUsers.limitedUser()) {
+            for (GridConfig.DisplayRule r : GridConfig.forUser('Consignment_Ages').displayRules) {
+                limited.add(r.name);
+            }
+        }
+        System.assert(full.containsAll(wanted), String.valueOf(full));
+        System.assertEquals(new Set<String>(), limited, 'None of the columns, so none of the rules.');
+    }
+
     @IsTest
     static void aGlobalVariableIsRefusedAndTheMessageSaysSo() {
         String refusal;

@@ -204,6 +204,45 @@ private class GridAdminTransferTest {
     }
 
     @IsTest
+    static void aCopysRulesFollowItsFormulaColumns() {
+        // Consignment_Ages has four rules that name its formula columns (test-data/config).
+        System.runAs(GridTestUsers.adminUser()) {
+            List<GridAdmin.Draft> file = GridAdminTransfer.exportGrids(new List<String>{ 'Consignment_Ages' });
+            GridAdminTransfer.Item copy = GridAdminTransfer.planImport(file, true)[0];
+            System.assertEquals(new List<String>(), copy.errors);
+            for (String warning : copy.warnings) {
+                System.assert(!warning.contains('was skipped'), 'Every rule still finds its column: ' + warning);
+            }
+            Kept spy = new Kept();
+            GridAdmin.deployWith = spy;
+            GridAdmin.save(copy.draft);
+            Set<String> columns = new Set<String>();
+            for (Metadata.Metadata m : spy.container.getMetadata()) {
+                String fullName = GridTestUsers.plain(m.fullName);
+                if (fullName.startsWith('Grid_Column__mdt.')) {
+                    columns.add(fullName.substringAfter('.'));
+                }
+            }
+            Integer followed = 0;
+            for (Metadata.Metadata m : spy.container.getMetadata()) {
+                if (!GridTestUsers.plain(m.fullName).startsWith('Grid_Display_Rule__mdt.')) {
+                    continue;
+                }
+                for (Metadata.CustomMetadataValue v : ((Metadata.CustomMetadata) m).values) {
+                    if (GridTestUsers.plain(v.field) == 'Field_API_Name__c' && columns.contains((String) v.value)) {
+                        followed++;
+                        System.assert(
+                            ((String) v.value).startsWith(copy.importName + '_'),
+                            'The copy\'s own column: ' + v.value
+                        );
+                    }
+                }
+            }
+            System.assertEquals(4, followed, 'Each rule is saved with the name its column is given.');
+        }
+    }
+
+    @IsTest
     static void aNewGridKeepsTheFilesRecordNamesWhereFree() {
         System.runAs(GridTestUsers.adminUser()) {
             List<GridAdmin.Draft> file = GridAdminTransfer.exportGrids(new List<String>{ 'Consignments' });

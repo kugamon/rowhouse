@@ -74,6 +74,7 @@ import {
     STYLES,
     SUBTOTALS,
     apiNameFrom,
+    columnReference,
     compareKind,
     emptyDraft,
     fieldMap,
@@ -98,6 +99,9 @@ import {
     pathSteps,
     pruneSort,
     isSortColumn,
+    withoutColumnReference,
+    workedOutColumn,
+    workedOutColumns,
     sameDraft,
     sortLevelsOf,
     withSortLevels,
@@ -429,11 +433,52 @@ export default class GridConfigEditor extends NavigationMixin(LightningElement) 
         return this._memo.fields;
     }
 
-    /** A field of the object, or of a parent record through lookups ("Account.Industry"). */
+    /**
+     * A field of the object, or of a parent record through lookups
+     * ("Account.Industry"); or, for a display rule, a formula or child total
+     * column of the grid, read as a field of its type. A field of the same
+     * name comes first, as on the server.
+     */
     fieldOf(name) {
         if (!name) return null;
         if (isPathName(name)) return pathField(name, this.described, this.related);
-        return this.fields.get(String(name).toLowerCase()) || null;
+        const field = this.fields.get(String(name).toLowerCase());
+        if (field) return field;
+        const column = workedOutColumn(name, this.workedOut);
+        return column
+            ? { name: column.ref, label: column.label, heading: column.label, type: column.type, workedOut: true }
+            : null;
+    }
+
+    /** The formula and child total columns that are on: what a display rule can test besides a field. */
+    get workedOut() {
+        if (!this.draft) return [];
+        return workedOutColumns(this.draft.columns, {
+            label: c => {
+                const heading = this.childTotalPlaceholder(c);
+                return heading === 'Header' ? '' : heading;
+            },
+            type: c => this.childTotalType(c)
+        });
+    }
+
+    /** What a child total column shows: a count is a number; anything else, its child field's type. */
+    childTotalType(c) {
+        if (!c.childField || (c.childTotal || 'count') === 'count') return 'number';
+        const child = this.savedChildren.find(ch => ch.name === c.childTable);
+        const fields = (child && child.object && this.childFields[child.object]) || [];
+        const fl = fields.find(x => x.name === c.childField);
+        return (fl && fl.type) || 'number';
+    }
+
+    /** Those columns as choices for a rule's Field, each said to be what it is. */
+    workedOutOptions(filter) {
+        return this.workedOut
+            .filter(w => !filter || filter(w))
+            .map(w => ({
+                value: w.ref,
+                label: `${w.label} (${w.kind === 'formula' ? 'formula column' : 'child total'})`
+            }));
     }
 
     /** Every field, and a value the object no longer has, so it still shows. */
@@ -445,7 +490,17 @@ export default class GridConfigEditor extends NavigationMixin(LightningElement) 
         const f = current ? this.fieldOf(current) : null;
         // A parent record's field, set in Setup or as a column, shows by its heading.
         if (f && isPathName(current)) options.unshift({ value: current, label: `${f.heading} (${current})` });
-        else if (current && !f) options.unshift({ value: current, label: `${current} (not on this object)` });
+        else if (current && !f) {
+            // A rule may name a formula or child total column that has since been turned off.
+            const off = workedOutColumn(
+                current,
+                workedOutColumns(((this.draft && this.draft.columns) || []).map(c => ({ ...c, inactive: false })))
+            );
+            options.unshift({
+                value: current,
+                label: off ? `${off.label} (a column that is off)` : `${current} (not on this object)`
+            });
+        }
         return options;
     }
 
@@ -902,15 +957,16 @@ export default class GridConfigEditor extends NavigationMixin(LightningElement) 
             // Two fields: only equals and the comparisons, with a field of the same kind.
             const canCompare = !formula && Boolean(f) && COMPARE_OPERATORS.has(operator) && f.type !== 'multipicklist';
             const comparing = canCompare && Boolean(r.compareField);
+            // The grid's formula and child total columns first, then the object's fields.
+            const fieldOptions = [...this.workedOutOptions(), ...this.fieldOptions(r.field)];
             return {
                 key: r._key,
                 label: r.label || '',
                 meaningLabel: `Meaning of rule ${i + 1}`,
-                field: r.field,
+                // A formula or child total column shows by its own choice, however the rule spells it.
+                field: f && f.workedOut ? f.name : r.field,
                 // A formula rule's Field is only the cell it colors: none colors the row.
-                fieldOptions: formula
-                    ? [{ value: '', label: 'None (a row rule)' }, ...this.fieldOptions(r.field)]
-                    : this.fieldOptions(r.field),
+                fieldOptions: formula ? [{ value: '', label: 'None (a row rule)' }, ...fieldOptions] : fieldOptions,
                 fieldLabel: formula ? `Cell ${name} colors` : `Field ${name} tests`,
                 fieldPlaceholder: formula ? 'The cell it colors' : 'Choose a field',
                 isFormula: formula,
@@ -923,7 +979,7 @@ export default class GridConfigEditor extends NavigationMixin(LightningElement) 
                 ],
                 operatorLabel: `How ${name} compares`,
                 canCompare,
-                compareField: comparing ? r.compareField : '',
+                compareField: comparing ? this.shownReference(r.compareField) : '',
                 compareOptions: canCompare ? this.compareOptions(r) : [],
                 compareLabel: `What ${name} compares ${f ? f.label : ''} with`,
                 showValue: !formula && !comparing && needsValue(operator),
@@ -954,15 +1010,26 @@ export default class GridConfigEditor extends NavigationMixin(LightningElement) 
         return STYLES;
     }
 
-    /** "A value", or another field of the same kind. */
+    /** "A value", or another field, formula column or child total of the same kind. */
     compareOptions(rule) {
         const f = this.fieldOf(rule.field);
         const kind = f ? compareKind(f.type) : null;
+        const columns = this.workedOutOptions(w => w.ref !== (f && f.name) && compareKind(w.type) === kind);
         const fields = this.fieldOptions(
             rule.compareField,
             x => x.name !== (f && f.name) && compareKind(x.type) === kind
         );
-        return [{ value: '', label: 'A value' }, ...fields.map(o => ({ ...o, label: `Field: ${o.label}` }))];
+        return [
+            { value: '', label: 'A value' },
+            ...columns.map(o => ({ ...o, label: `Column: ${o.label}` })),
+            ...fields.map(o => ({ ...o, label: `Field: ${o.label}` }))
+        ];
+    }
+
+    /** A rule's field as its choice in the list: a formula or child total column by its own value. */
+    shownReference(name) {
+        const f = this.fieldOf(name);
+        return f && f.workedOut ? f.name : name;
     }
 
     // ---- filters
@@ -1354,9 +1421,13 @@ export default class GridConfigEditor extends NavigationMixin(LightningElement) 
     /** Only an entry never saved can go: a saved one is turned off instead. */
     handleRemove(event) {
         const { list, key } = event.target.dataset;
-        const items = this.draft[list].filter(item => item._key !== key || item.name);
-        if (items.length === this.draft[list].length) return;
+        const removed = this.draft[list].find(item => item._key === key && !item.name);
+        if (!removed) return;
+        const items = this.draft[list].filter(item => item !== removed);
         this.draft = list === 'columns' ? this.withColumns(items) : { ...this.draft, [list]: items };
+        // A rule that tested the column removed tests nothing now, and says so.
+        if (list === 'columns')
+            this.draft = { ...this.draft, rules: withoutColumnReference(this.draft.rules, columnReference(removed)) };
         this.scheduleCheck();
     }
 

@@ -421,6 +421,29 @@ private class GridChildTablesTest {
     }
 
     @IsTest
+    static void aRuleTestsAChildTotalColumn() {
+        // The fixture rules of Nest_Accounts name its child total columns by their Grid Columns' API names.
+        System.runAs(GridTestUsers.fullUser()) {
+            GridConfig.Definition def = GridConfig.forUser('Nest_Accounts');
+            Map<String, GridConfig.DisplayRule> rules = new Map<String, GridConfig.DisplayRule>();
+            for (GridConfig.DisplayRule r : def.displayRules) {
+                rules.put(r.name, r);
+            }
+            GridConfig.DisplayRule contacts = rules.get('Nest_Accounts_Two_Contacts');
+            System.assertNotEquals(null, contacts, String.valueOf(def.warnings));
+            System.assertEquals('_ct_Nest_Accounts_Contact_Count', contacts.field);
+            System.assertEquals('number', contacts.type, 'A count is a number.');
+            System.assertEquals('2', contacts.value);
+            GridConfig.DisplayRule billed = rules.get('Nest_Accounts_Amount_Bar');
+            System.assertEquals('_ct_Nest_Accounts_Records_Amount', billed.field);
+            System.assertEquals('currency', billed.type, 'A data bar measures a total of currency.');
+            for (String name : def.fieldNames()) {
+                System.assert(!name.startsWith('_'), 'A child total is no field to read: ' + name);
+            }
+        }
+    }
+
+    @IsTest
     static void aGridShowsItsChildTotalColumnsWithItsRows() {
         System.runAs(GridTestUsers.fullUser()) {
             Account acme = new Account(Name = 'Casco Bay Marine');

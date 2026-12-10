@@ -711,6 +711,8 @@ describe('display rules', () => {
         expect(compare.value).toBe('');
         expect(compare.options).toEqual([
             { value: '', label: 'A value' },
+            // The grid's own formula column of the same kind, then the object's fields.
+            { value: 'Deals_Commission', label: 'Column: Commission (formula column)' },
             { value: 'Budget__c', label: 'Field: Budget (Budget__c)' },
             { value: 'Score__c', label: 'Field: Score (Score__c)' }
         ]);
@@ -1126,5 +1128,91 @@ describe('child tables and child total columns', () => {
         expect(lastDraft().columns[4]).toMatchObject({ childTotal: 'sum', childField: 'Amount__c' });
         const headers = $$(el, '.rh-column-label');
         expect(headers[4].placeholder).toBe('Lines: Sum of Line Amount');
+    });
+});
+
+describe('display rules on formula and child total columns', () => {
+    it("offer the grid's formula columns before the object's fields", async () => {
+        const el = await mount();
+        const options = $(el, '.rh-rule-field').options;
+        expect(options[0]).toEqual({ value: 'Deals_Commission', label: 'Commission (formula column)' });
+        expect(options[1]).toEqual({ value: 'Name', label: 'Deal Name (Name)' });
+    });
+
+    it('test a formula column as a field of its result type, by its API name', async () => {
+        const el = await mount();
+        change($(el, '.rh-rule-field'), 'Deals_Commission');
+        await afterCheck();
+        expect($(el, '.rh-rule-field').value).toBe('Deals_Commission');
+        const conditions = values($(el, '.rh-rule-operator').options);
+        expect(conditions).toContain('between');
+        expect(conditions).not.toContain('contains');
+        // Compared with a field of the same kind, never with itself.
+        expect(values($(el, '.rh-rule-compare').options)).toEqual(['', 'Amount__c', 'Budget__c', 'Score__c']);
+        expect(lastDraft().rules[0]).toMatchObject({
+            field: 'Deals_Commission',
+            operator: 'greater_than',
+            value: '1000'
+        });
+        // A saved column has its API name: no key is sent for it.
+        expect(lastDraft().columns[3].key).toBeUndefined();
+    });
+
+    it("show a rule saved in Setup with the column's key as that column", async () => {
+        readConfig.mockResolvedValue({
+            draft: draftWith(d => {
+                d.rules[0].field = '_fx_Deals_Commission';
+            }),
+            warnings: [],
+            canSave: true
+        });
+        const el = await mount();
+        expect($(el, '.rh-rule-field').value).toBe('Deals_Commission');
+        expect(values($(el, '.rh-rule-operator').options)).toContain('between');
+    });
+
+    it('do not offer a formula column that is off', async () => {
+        readConfig.mockResolvedValue({
+            draft: draftWith(d => {
+                d.columns[3].inactive = true;
+            }),
+            warnings: [],
+            canSave: true
+        });
+        const el = await mount();
+        expect(values($(el, '.rh-rule-field').options)).not.toContain('Deals_Commission');
+    });
+
+    it('name a formula column not saved yet by its key, which the save turns into its API name', async () => {
+        const el = await mount();
+        click($(el, '.rh-add-formula-column'));
+        await settle();
+        change($$(el, '.rh-column-formula')[1], 'Amount__c * 0.2');
+        change($$(el, '.rh-column-label')[4], 'Bonus');
+        await afterCheck();
+        const offered = $(el, '.rh-rule-field').options[1];
+        expect(offered.label).toBe('Bonus (formula column)');
+        expect(offered.value.startsWith('@')).toBe(true);
+        change($(el, '.rh-rule-field'), offered.value);
+        await afterCheck();
+        const sent = lastDraft();
+        expect(sent.columns[4].name).toBeNull();
+        expect(`@${sent.columns[4].key}`).toBe(offered.value);
+        expect(sent.rules[0].field).toBe(offered.value);
+        expect($(el, '.rh-rule-field').value).toBe(offered.value);
+
+        // Removing the column leaves the rule with nothing to test, which the editor says.
+        click($(el, '.rh-column-remove'));
+        await afterCheck();
+        expect(lastDraft().rules[0].field).toBeNull();
+    });
+
+    it("let a Formula is true rule color a formula column's cell", async () => {
+        const el = await mount();
+        change($(el, '.rh-rule-operator'), '__formula');
+        await settle();
+        const cells = $(el, '.rh-rule-field').options;
+        expect(cells[0]).toEqual({ value: '', label: 'None (a row rule)' });
+        expect(cells[1]).toEqual({ value: 'Deals_Commission', label: 'Commission (formula column)' });
     });
 });

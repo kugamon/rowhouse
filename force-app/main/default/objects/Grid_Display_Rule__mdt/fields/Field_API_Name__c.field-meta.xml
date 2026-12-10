@@ -5,7 +5,7 @@
     <type>Text</type>
     <length>255</length>
     <required>false</required>
-    <description>The API name of the field the condition tests, without a namespace prefix. For a rule that applies to the row, the field does not need to be a column; for a rule that colors a cell, it must be one.</description>
-    <inlineHelpText>API name of the field to test. A row rule's field need not be a column; a cell rule's must be.</inlineHelpText>
+    <description>The API name of the field the condition tests, without a namespace prefix, or of one of the grid's formula or child total Grid Columns. For a rule that applies to the row, a field need not be a column; for a rule that colors a cell, it must be one.</description>
+    <inlineHelpText>API name of the field to test, or of a formula or child total Grid Column. A row rule's field need not be a column; a cell rule's must be.</inlineHelpText>
     <fieldManageability>SubscriberControlled</fieldManageability>
 </CustomField>

@@ -2,7 +2,7 @@
  * The richer display rules: Between, two fields, formula rules, icons
  * and data bars, and how they sit beside the fills and text colors.
  */
-import { compileRules, formatsFor, displayKeyFor } from 'c/gridDisplayRules';
+import { compileRules, formatsFor, displayKeyFor, STYLES } from 'c/gridDisplayRules';
 
 const CONTEXT = { today: '2026-09-28', timeZone: 'America/New_York', userId: '005000000000001AAA' };
 const FIELDS = ['Name', 'Amount', 'Budget', 'Due'];
@@ -282,5 +282,62 @@ describe('the Display Key', () => {
             ['Size', 'databar', null, null, 'rh-rule_databar', null, false],
             ['Big deal', 'fill', null, null, null, 'rh-rule_bar-green', true]
         ]);
+    });
+});
+
+describe('rules on what the grid works out', () => {
+    // A formula column's value is in the row under the column's key, a number as a
+    // decimal string; a child total's under its own, as a number.
+    const row = { _fx_Deals_Hours: '30.5', _ct_Deals_Notes: 3, Allowed__c: 24, _fx_Deals_Due: '2026-09-30' };
+    const valueOf = f => row[f];
+    const rule = more => ({ name: 'r', label: 'Stale', style: 'fill_amber', applyTo: 'cell', ...more });
+
+    it('test a formula column by its key, as a field of its result type', () => {
+        const compiled = compileRules(
+            [
+                rule({ field: '_fx_Deals_Hours', type: 'number', operator: 'greater_than', value: '24' }),
+                rule({ field: '_fx_Deals_Due', type: 'date', operator: 'greater_than', value: 'TODAY', style: 'bold' })
+            ],
+            { today: '2026-09-28', timeZone: 'America/New_York' }
+        );
+        const formats = formatsFor(compiled, valueOf, ['Name', '_fx_Deals_Hours', '_fx_Deals_Due']);
+        expect(formats.cells).toEqual({ _fx_Deals_Hours: STYLES.fill_amber.cls, _fx_Deals_Due: STYLES.bold.cls });
+        expect(formats.labels._fx_Deals_Hours).toBe('Stale');
+    });
+
+    it('test a child total, compare either with a field, and draw a data bar on one', () => {
+        const compiled = compileRules([
+            rule({ field: '_ct_Deals_Notes', type: 'number', operator: 'greater_or_equal', value: '3' }),
+            rule({
+                field: '_fx_Deals_Hours',
+                type: 'number',
+                operator: 'greater_than',
+                compareField: 'Allowed__c',
+                compareType: 'number',
+                style: 'bold'
+            }),
+            rule({
+                field: 'Allowed__c',
+                type: 'number',
+                operator: 'less_than',
+                compareField: '_ct_Deals_Notes',
+                compareType: 'number',
+                style: 'text_gray'
+            }),
+            rule({ field: '_ct_Deals_Notes', type: 'number', operator: 'greater_than', value: '0', style: 'data_bar' })
+        ]);
+        const formats = formatsFor(compiled, valueOf, ['_fx_Deals_Hours', '_ct_Deals_Notes', 'Allowed__c']);
+        expect(formats.cells._ct_Deals_Notes).toBe(STYLES.fill_amber.cls);
+        expect(formats.cells._fx_Deals_Hours).toBe(STYLES.bold.cls);
+        // 24 is not less than 3 notes.
+        expect(formats.cells.Allowed__c).toBeUndefined();
+        expect(formats.bars).toEqual({ _ct_Deals_Notes: true });
+    });
+
+    it('meet nothing for a row the formula could not work out', () => {
+        const compiled = compileRules([
+            rule({ field: '_fx_Deals_Hours', type: 'number', operator: 'greater_than', value: '24' })
+        ]);
+        expect(formatsFor(compiled, () => null, ['_fx_Deals_Hours'])).toBeNull();
     });
 });

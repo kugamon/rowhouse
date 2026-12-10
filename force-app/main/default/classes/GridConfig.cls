@@ -55,6 +55,13 @@
  * same way. A formula that cannot be built is skipped with a warning, as a
  * rule is; forUser() drops one that reads a field the user cannot.
  *
+ * RULES ON WHAT THE GRID WORKS OUT
+ * A display rule may test a formula or child total column instead of a field,
+ * and may compare one with a field or with another: it names the column by
+ * its Grid Column's API name. The rows already carry the column's value under
+ * its key, so such a rule reads nothing more and is no formula of its own.
+ * forUser() drops it for a user who is not shown the column.
+ *
  * DRAFTS AND TURNED-OFF RECORDS
  * build() reads a configuration from records in hand, so the Grid Admin
  * tab checks a draft with the same code the grid uses (GridAdmin). Columns,
@@ -148,6 +155,17 @@ public with sharing class GridConfig {
     };
     private static final Set<String> NUMBER_TYPES = new Set<String>{ 'number', 'currency', 'percent' };
     private static final Set<String> DATE_TYPES = new Set<String>{ 'date', 'datetime' };
+    /** What a formula or child total column can be, for a rule that tests one. */
+    private static final Set<String> WORKED_OUT_TYPES = new Set<String>{
+        'text',
+        'number',
+        'currency',
+        'percent',
+        'date',
+        'datetime',
+        'time',
+        'checkbox'
+    };
     /** Types with an order, for greater and less than. */
     private static final Set<String> ORDERED_TYPES = new Set<String>{
         'number',
@@ -359,6 +377,7 @@ public with sharing class GridConfig {
         /** What the rule means, in the admin's words: its Label. The grid shows it in the legend. */
         @AuraEnabled
         public String label;
+        /** The field tested, or the key of the formula or child total column tested (_fx_…, _ct_…). */
         @AuraEnabled
         public String field;
         @AuraEnabled
@@ -617,10 +636,17 @@ public with sharing class GridConfig {
             for (DisplayRule r : displayRules) {
                 // A formula rule's field is only the cell it colors; a
                 // two-field rule reads its other field too.
-                if (r.field != null && r.isFormula != true && seen.add(r.field.toLowerCase())) {
+                // A formula or child total column is no field to read: the server
+                // works it out for each row anyway.
+                if (
+                    r.field != null &&
+                    r.isFormula != true &&
+                    !isWorkedOut(r.field) &&
+                    seen.add(r.field.toLowerCase())
+                ) {
                     out.add(r.field);
                 }
-                if (r.compareField != null && seen.add(r.compareField.toLowerCase())) {
+                if (r.compareField != null && !isWorkedOut(r.compareField) && seen.add(r.compareField.toLowerCase())) {
                     out.add(r.compareField);
                 }
             }
@@ -1485,6 +1511,10 @@ public with sharing class GridConfig {
         if (String.isNotBlank(r.Formula__c)) {
             return formulaRule(rule, r, objectType, columnsByField);
         }
+        Column workedOut = workedOutColumn(r.Field_API_Name__c, objectType, columnsByField);
+        if (workedOut != null) {
+            return workedOutRule(rule, r, objectType, workedOut, columnsByField);
+        }
         // A parent record's field too (GridPaths): the rows carry it under its path.
         GridPaths.FieldPath fp = GridPaths.resolve(objectType, r.Field_API_Name__c);
         Schema.SObjectField f = fp.field;
@@ -1503,10 +1533,10 @@ public with sharing class GridConfig {
                     ' Set Apply To to Row, or add the column.'
             );
         }
-        requireStyleFits(rule, d);
+        requireStyleFits(rule, d.getLabel());
         requireOperatorFits(rule, d);
         if (String.isNotBlank(r.Compare_Field__c)) {
-            compareWith(rule, r, objectType, d);
+            compareWith(rule, r, objectType, d.getLabel(), d.getLocalName(), columnsByField);
             return rule;
         }
         rule.value = ruleValue(rule, d, r.Value__c);
@@ -1519,15 +1549,86 @@ public with sharing class GridConfig {
         return rule;
     }
 
+    /** May this user have a rule that tests this? A field they can read, or a formula or child total column they are shown. */
+    private static Boolean mayTest(Schema.SObjectType objectType, String field, Set<String> shown) {
+        return isWorkedOut(field)
+            ? shown.contains(field.toLowerCase())
+            : GridSecurity.canReadPath(GridPaths.resolve(objectType, field));
+    }
+
+    /** Does a rule test a column the grid works out, named by its key? No field name starts with an underscore. */
+    private static Boolean isWorkedOut(String field) {
+        return field != null && field.startsWith('_');
+    }
+
+    /**
+     * The formula or child total column a rule names, or null when it names a
+     * field. A rule names such a column by its Grid Column's API name (what
+     * the Grid Admin tab saves), or by the column's key. A field of that name
+     * comes first, so a rule that tested a field goes on testing it.
+     */
+    private static Column workedOutColumn(
+        String given,
+        Schema.SObjectType objectType,
+        Map<String, Column> columnsByField
+    ) {
+        if (String.isBlank(given)) {
+            return null;
+        }
+        String name = given.trim().toLowerCase();
+        Column col = columnsByField.get(name);
+        if (col != null && (col.isFormula == true || col.isChildTotal == true)) {
+            return col;
+        }
+        if (name.contains('.') || GridDescribe.fieldOrNull(objectType, name) != null) {
+            return null;
+        }
+        col = columnsByField.get(GridFormulas.KEY_PREFIX.toLowerCase() + name);
+        return col != null ? col : columnsByField.get(GridChildTables.TOTAL_PREFIX.toLowerCase() + name);
+    }
+
+    /**
+     * A rule on a formula or child total column: it tests the value the
+     * column shows, which each row already carries under the column's key, so
+     * it needs no field and no formula of its own. Its type is the column's.
+     */
+    private static DisplayRule workedOutRule(
+        DisplayRule rule,
+        Grid_Display_Rule__mdt r,
+        Schema.SObjectType objectType,
+        Column col,
+        Map<String, Column> columnsByField
+    ) {
+        rule.field = col.field;
+        // Nothing here has picklist values or records to look up: anything else is read as text.
+        rule.type = WORKED_OUT_TYPES.contains(col.type) ? col.type : 'text';
+        rule.operator = String.isBlank(r.Operator__c) ? 'equals' : r.Operator__c.trim().toLowerCase();
+        if (!OPERATORS.contains(rule.operator)) {
+            throw new GridException('unknown Operator "' + r.Operator__c + '".');
+        }
+        requireStyleFits(rule, col.label);
+        requireFits(rule.operator, rule.type, col.label);
+        if (String.isNotBlank(r.Compare_Field__c)) {
+            compareWith(rule, r, objectType, col.label, col.field, columnsByField);
+            return rule;
+        }
+        rule.value = conditionValue(rule.operator, rule.type, null, r.Value__c);
+        if (rule.operator == 'between') {
+            if (String.isBlank(r.Value_To__c)) {
+                throw new GridException('Between needs Value To, the upper end of the range.');
+            }
+            rule.valueTo = conditionValue(rule.operator, rule.type, null, r.Value_To__c);
+        }
+        return rule;
+    }
+
     /** A data bar needs a number in a cell; the other styles fit anything. */
-    private static void requireStyleFits(DisplayRule rule, Schema.DescribeFieldResult d) {
+    private static void requireStyleFits(DisplayRule rule, String label) {
         if (rule.style != 'data_bar') {
             return;
         }
         if (!NUMBER_TYPES.contains(rule.type)) {
-            throw new GridException(
-                'a data bar shows a number, and ' + d.getLabel() + ' is a ' + rule.type + ' field.'
-            );
+            throw new GridException('a data bar shows a number, and ' + label + ' is a ' + rule.type + ' field.');
         }
         if (rule.applyTo != 'cell') {
             throw new GridException('a data bar goes in a cell. Set Apply To to Cell.');
@@ -1543,7 +1644,9 @@ public with sharing class GridConfig {
         DisplayRule rule,
         Grid_Display_Rule__mdt r,
         Schema.SObjectType objectType,
-        Schema.DescribeFieldResult d
+        String label,
+        String self,
+        Map<String, Column> columnsByField
     ) {
         if (String.isNotBlank(r.Value__c)) {
             throw new GridException('it has both a Value and a Compare Field. Clear one of them.');
@@ -1551,19 +1654,34 @@ public with sharing class GridConfig {
         if (!COMPARE_OPERATORS.contains(rule.operator)) {
             throw new GridException('the ' + rule.operator.replace('_', ' ') + ' operator cannot compare two fields.');
         }
-        GridPaths.FieldPath otherPath = GridPaths.resolve(objectType, r.Compare_Field__c);
-        Schema.SObjectField other = otherPath.field;
-        Schema.DescribeFieldResult od = other.getDescribe();
-        String otherType = GridDescribe.cellType(other);
+        // The other side: a formula or child total column, or a field.
+        Column workedOut = workedOutColumn(r.Compare_Field__c, objectType, columnsByField);
+        String other;
+        String otherSelf;
+        String otherType;
+        String otherLabel;
+        if (workedOut != null) {
+            other = workedOut.field;
+            otherSelf = workedOut.field;
+            otherType = WORKED_OUT_TYPES.contains(workedOut.type) ? workedOut.type : 'text';
+            otherLabel = workedOut.label;
+        } else {
+            GridPaths.FieldPath otherPath = GridPaths.resolve(objectType, r.Compare_Field__c);
+            Schema.DescribeFieldResult od = otherPath.field.getDescribe();
+            other = otherPath.local;
+            otherSelf = od.getLocalName();
+            otherType = GridDescribe.cellType(otherPath.field);
+            otherLabel = od.getLabel();
+        }
         if (kindOf(rule.type) != kindOf(otherType)) {
             throw new GridException(
-                d.getLabel() + ' and ' + od.getLabel() + ' are not the same kind of field, so they cannot be compared.'
+                label + ' and ' + otherLabel + ' are not the same kind of field, so they cannot be compared.'
             );
         }
-        if (od.getLocalName().equalsIgnoreCase(rule.field)) {
-            throw new GridException('it compares ' + d.getLabel() + ' with itself.');
+        if (otherSelf.equalsIgnoreCase(self)) {
+            throw new GridException('it compares ' + label + ' with itself.');
         }
-        rule.compareField = otherPath.local;
+        rule.compareField = other;
         rule.compareType = otherType;
     }
 
@@ -1600,6 +1718,9 @@ public with sharing class GridConfig {
         if (String.isNotBlank(r.Field_API_Name__c)) {
             String name = r.Field_API_Name__c.trim();
             Column col = columnsByField.get(name.toLowerCase());
+            if (col == null) {
+                col = workedOutColumn(name, objectType, columnsByField); // by its Grid Column's API name
+            }
             if (col == null) {
                 Schema.DescribeFieldResult d = GridDescribe.field(objectType, name).getDescribe();
                 col = columnsByField.get(d.getLocalName().toLowerCase());
@@ -1986,7 +2107,8 @@ public with sharing class GridConfig {
         // A rule on a field this user cannot read would reveal the value by its
         // color, so it goes, without a warning that would name the field.
         // The same for a rule's other field and a formula rule's fields; a
-        // formula rule's own Field is only the cell it colors, a column.
+        // formula rule's own Field is only the cell it colors, a column. A rule
+        // on a formula or child total column goes when the column does.
         Set<String> shown = new Set<String>();
         for (Column c : visible) {
             shown.add(c.field.toLowerCase());
@@ -2002,8 +2124,8 @@ public with sharing class GridConfig {
                     shown.contains(r.field.toLowerCase()));
             } else {
                 ok =
-                    GridSecurity.canReadPath(GridPaths.resolve(objectType, r.field)) &&
-                    (r.compareField == null || GridSecurity.canReadPath(GridPaths.resolve(objectType, r.compareField)));
+                    mayTest(objectType, r.field, shown) &&
+                    (r.compareField == null || mayTest(objectType, r.compareField, shown));
             }
             if (ok) {
                 readable.add(r);

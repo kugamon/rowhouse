@@ -1185,6 +1185,86 @@ private class GridAdminTest {
     }
 
     @IsTest
+    static void aRuleNamesAFormulaColumnThatIsNotSavedYet() {
+        GridAdmin.Draft d = newDraft('Open_Cartons');
+        GridAdmin.ColumnDraft cartons = new GridAdmin.ColumnDraft();
+        cartons.columnLabel = 'Cartons';
+        cartons.formula = 'Pieces__c * 2';
+        cartons.formulaType = 'number';
+        cartons.sortable = false;
+        cartons.key = 'col7'; // the editor's key for the column, until it has an API name
+        d.columns.add(cartons);
+        GridAdmin.RuleDraft rule = new GridAdmin.RuleDraft();
+        rule.label = 'Many cartons';
+        rule.field = '@col7';
+        rule.operator = 'greater_than';
+        rule.value = '10';
+        rule.style = 'fill_green';
+        rule.applyTo = 'cell';
+        d.rules.add(rule);
+        GridAdmin.RuleDraft compared = new GridAdmin.RuleDraft();
+        compared.label = 'More cartons than charge';
+        compared.field = 'Freight_Charge__c';
+        compared.operator = 'less_than';
+        compared.compareField = '@COL7';
+        compared.style = 'bold';
+        compared.applyTo = 'cell';
+        d.rules.add(compared);
+        System.runAs(GridTestUsers.adminUser()) {
+            GridAdmin.Check checked = GridAdmin.check(d);
+            System.assertEquals(new List<String>(), checked.errors);
+            System.assertEquals(new List<String>(), checked.warnings, 'Both rules find the column.');
+            Map<String, Metadata.CustomMetadata> sent = byName(GridAdmin.container(d));
+            Metadata.CustomMetadata column = sent.get('Grid_Column__mdt.Open_Cartons_Cartons');
+            System.assertNotEquals(null, column, String.valueOf(sent.keySet()));
+            Integer rules = 0;
+            for (String fullName : sent.keySet()) {
+                if (!fullName.startsWith('Grid_Display_Rule__mdt.')) {
+                    continue;
+                }
+                rules++;
+                Object field = valueOf(sent.get(fullName), 'Field_API_Name__c');
+                Object other = valueOf(sent.get(fullName), 'Compare_Field__c');
+                System.assert(
+                    field == 'Open_Cartons_Cartons' || other == 'Open_Cartons_Cartons',
+                    'The rule is saved with the API name the column is given: ' + field + ', ' + other
+                );
+            }
+            System.assertEquals(2, rules);
+
+            rule.field = '@gone';
+            checked = GridAdmin.check(d);
+            System.assertEquals(1, checked.warnings.size(), String.valueOf(checked.warnings));
+            System.assert(checked.warnings[0].contains('was skipped'), checked.warnings[0]);
+        }
+    }
+
+    @IsTest
+    static void aCloneKeepsARuleOnItsColumn() {
+        // Nest_Accounts has rules on its two child total columns (test-data/config).
+        System.runAs(GridTestUsers.adminUser()) {
+            Kept spy = new Kept();
+            GridAdmin.deployWith = spy;
+            GridAdmin.cloneConfig('Nest_Accounts', 'Copy of Nest Accounts', 'Copy_of_Nest_Accounts');
+            Map<String, Metadata.CustomMetadata> sent = byName(spy.container);
+            Integer followed = 0;
+            for (String fullName : sent.keySet()) {
+                if (!fullName.startsWith('Grid_Display_Rule__mdt.')) {
+                    continue;
+                }
+                String field = (String) valueOf(sent.get(fullName), 'Field_API_Name__c');
+                Metadata.CustomMetadata column = sent.get('Grid_Column__mdt.' + field);
+                if (column != null) {
+                    followed++;
+                    System.assert(field.startsWith('Copy_of_Nest_Accounts_'), 'The copy\'s own column: ' + field);
+                    System.assertNotEquals(null, valueOf(column, 'Child_Total__c'), 'A child total column.');
+                }
+            }
+            System.assertEquals(2, followed, 'Both rules follow their columns to the copy.');
+        }
+    }
+
+    @IsTest
     static void aCloneCopiesEveryRecordUnderNewNames() {
         System.runAs(GridTestUsers.adminUser()) {
             GridAdmin.Draft source = (GridAdmin.Draft) GridAdmin.readConfig('Nest_Accounts').get('draft');

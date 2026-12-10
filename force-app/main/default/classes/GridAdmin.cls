@@ -127,6 +127,13 @@ public with sharing class GridAdmin {
         /** The record's API name; blank for a column not saved yet. */
         @AuraEnabled
         public String name;
+        /**
+         * For a formula or child total column whose name is not settled (not
+         * saved yet, or being copied): a display rule that tests it names it
+         * as @ and this key, and the save puts the column's API name there.
+         */
+        @AuraEnabled
+        public String key;
         @AuraEnabled
         public String field;
         /** The header; blank uses the field's label. */
@@ -1464,6 +1471,8 @@ public with sharing class GridAdmin {
         d.config.archived = false;
         d.config.label = label;
         d.config.name = name == null ? null : name.trim();
+        // A rule on a formula or child total column follows the column to its copy's name.
+        holdColumnReferences(d);
         for (ColumnDraft c : d.columns) {
             c.name = null;
         }
@@ -1667,12 +1676,13 @@ public with sharing class GridAdmin {
     private static List<Grid_Display_Rule__mdt> ruleRecords(Draft d) {
         List<Grid_Display_Rule__mdt> out = new List<Grid_Display_Rule__mdt>();
         List<String> names = ruleNames(d);
+        Map<String, String> references = columnReferences(d);
         for (Integer i = 0; i < d.rules.size(); i++) {
             Map<String, Object> m = new Map<String, Object>{
                 'DeveloperName' => names[i],
                 'MasterLabel' => d.rules[i].label.trim()
             };
-            Map<Schema.SObjectField, Object> values = ruleValues(d.rules[i], i);
+            Map<Schema.SObjectField, Object> values = ruleValues(d.rules[i], i, references);
             for (Schema.SObjectField f : values.keySet()) {
                 if (f != Grid_Display_Rule__mdt.Grid_Configuration__c) {
                     m.put(GridDescribe.apiName(f), values.get(f));
@@ -1807,9 +1817,13 @@ public with sharing class GridAdmin {
         };
     }
 
-    private static Map<Schema.SObjectField, Object> ruleValues(RuleDraft r, Integer index) {
+    private static Map<Schema.SObjectField, Object> ruleValues(
+        RuleDraft r,
+        Integer index,
+        Map<String, String> references
+    ) {
         return new Map<Schema.SObjectField, Object>{
-            Grid_Display_Rule__mdt.Field_API_Name__c => trimmed(r.field),
+            Grid_Display_Rule__mdt.Field_API_Name__c => referenced(trimmed(r.field), references),
             Grid_Display_Rule__mdt.Operator__c => trimmed(r.operator),
             Grid_Display_Rule__mdt.Value__c => trimmed(r.value),
             Grid_Display_Rule__mdt.Style__c => trimmed(r.style),
@@ -1817,7 +1831,7 @@ public with sharing class GridAdmin {
             Grid_Display_Rule__mdt.Sort_Order__c => sortOrder(index),
             Grid_Display_Rule__mdt.Inactive__c => r.inactive == true,
             Grid_Display_Rule__mdt.Value_To__c => trimmed(r.valueTo),
-            Grid_Display_Rule__mdt.Compare_Field__c => trimmed(r.compareField),
+            Grid_Display_Rule__mdt.Compare_Field__c => referenced(trimmed(r.compareField), references),
             Grid_Display_Rule__mdt.Formula__c => trimmed(r.formula),
             Grid_Display_Rule__mdt.Grid_Configuration__c => null
         };
@@ -1898,8 +1912,9 @@ public with sharing class GridAdmin {
             out.addMetadata(record(Grid_Column__mdt.SObjectType, names[i], columnRecordLabel(d.columns[i]), values));
         }
         names = ruleNames(d);
+        Map<String, String> references = columnReferences(d);
         for (Integer i = 0; i < d.rules.size(); i++) {
-            Map<Schema.SObjectField, Object> values = ruleValues(d.rules[i], i);
+            Map<Schema.SObjectField, Object> values = ruleValues(d.rules[i], i, references);
             values.put(Grid_Display_Rule__mdt.Grid_Configuration__c, configName);
             out.addMetadata(record(Grid_Display_Rule__mdt.SObjectType, names[i], d.rules[i].label.trim(), values));
         }
@@ -1967,6 +1982,76 @@ public with sharing class GridAdmin {
             return existing.MasterLabel;
         }
         return String.isNotBlank(ch.tabLabel) ? ch.tabLabel.trim() : ch.childConfig.trim();
+    }
+
+    // ------------------------------------- rules that name a column
+
+    /** How a rule names a formula or child total column whose API name is not settled: this, then the column's key. */
+    public static final String COLUMN_REFERENCE = '@';
+
+    /**
+     * Each such reference, to the API name its column has or is about to be
+     * given. Worked out from the draft each time records are made from it, for
+     * the check and for the save alike, so the rule always gets the name the
+     * column gets.
+     */
+    private static Map<String, String> columnReferences(Draft d) {
+        Map<String, String> out = new Map<String, String>();
+        List<String> names;
+        for (Integer i = 0; i < d.columns.size(); i++) {
+            if (String.isNotBlank(d.columns[i].key)) {
+                names = names == null ? columnNames(d) : names;
+                out.put((COLUMN_REFERENCE + d.columns[i].key.trim()).toLowerCase(), names[i]);
+            }
+        }
+        return out;
+    }
+
+    private static String referenced(String value, Map<String, String> references) {
+        return value != null && references.containsKey(value.toLowerCase())
+            ? references.get(value.toLowerCase())
+            : value;
+    }
+
+    /**
+     * Before a draft's columns lose or change their API names (a clone, an
+     * import): each rule that names a formula or child total column is
+     * pointed at the column itself, so the save gives it the column's new
+     * name. A rule on a field of the same name is left alone, as the grid
+     * reads it (GridConfig: the field comes first).
+     */
+    public static void holdColumnReferences(Draft d) {
+        Schema.SObjectType objectType;
+        try {
+            objectType = GridDescribe.typeFor(d.config.objectApiName);
+        } catch (Exception e) {
+            return; // no object: the check says so, and no rule can be read
+        }
+        Map<String, String> byName = new Map<String, String>();
+        for (ColumnDraft c : d.columns) {
+            if (String.isNotBlank(c.name) && (String.isNotBlank(c.formula) || String.isNotBlank(c.childTable))) {
+                String name = c.name.trim();
+                c.key = name;
+                String reference = COLUMN_REFERENCE + name;
+                byName.put(name.toLowerCase(), reference);
+                byName.put((GridFormulas.KEY_PREFIX + name).toLowerCase(), reference);
+                byName.put((GridChildTables.TOTAL_PREFIX + name).toLowerCase(), reference);
+            }
+        }
+        for (RuleDraft r : d.rules) {
+            r.field = held(r.field, byName, objectType);
+            r.compareField = held(r.compareField, byName, objectType);
+        }
+    }
+
+    private static String held(String value, Map<String, String> byName, Schema.SObjectType objectType) {
+        if (String.isBlank(value)) {
+            return value;
+        }
+        String name = value.trim().toLowerCase();
+        return byName.containsKey(name) && GridDescribe.fieldOrNull(objectType, name) == null
+            ? byName.get(name)
+            : value;
     }
 
     // ------------------------------------------------------- record names

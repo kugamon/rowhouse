@@ -5,7 +5,7 @@
     <type>Text</type>
     <length>255</length>
     <required>false</required>
-    <description>Compare the field with this field of the same record instead of with Value, such as Close Date greater than Due Date. Equals and Does not equal work for any two fields of the same kind; greater and less than for numbers, dates and times. Leave Value blank.</description>
-    <inlineHelpText>API name of another field to compare with, instead of a Value.</inlineHelpText>
+    <description>Compare with this field of the same record, or a formula or child total Grid Column (its API name), instead of with Value: Close Date greater than Due Date. Equals for any two of the same kind; greater and less than for numbers, dates and times.</description>
+    <inlineHelpText>API name of another field, or of a formula or child total Grid Column, to compare with instead of a Value.</inlineHelpText>
     <fieldManageability>SubscriberControlled</fieldManageability>
 </CustomField>
