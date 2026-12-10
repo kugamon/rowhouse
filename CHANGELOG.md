@@ -5,17 +5,55 @@ Each release is a version of the Rowhouse Grid managed package (namespace
 Every version runs in Enterprise Edition and above, and Developer Edition, with
 their sandboxes; not in Starter, Pro Suite or Professional Edition.
 
-## 1.5 — Winter 2027 (16 November 2026)
+## 1.6 — Winter 2027 (10 December 2026)
 
-The version to install. It upgrades 1.0, 1.1, 1.2, 1.3 or 1.4 in place and
+The version to install. It upgrades 1.0, 1.1, 1.2, 1.3, 1.4 or 1.5 in place and
 keeps your grids, layouts and saved views.
 
-- **Package version:** 1.5.0.3, ID `04tUK000000VNI5YAO`
+- **Package version:** 1.6.0.1, ID `04tUK000000WfMbYAK`
 - **Install:**
-  [production or Developer Edition](https://login.salesforce.com/packaging/installPackage.apexp?p0=04tUK000000VNI5YAO)
+  [production or Developer Edition](https://login.salesforce.com/packaging/installPackage.apexp?p0=04tUK000000WfMbYAK)
   ·
-  [sandbox](https://test.salesforce.com/packaging/installPackage.apexp?p0=04tUK000000VNI5YAO)
-  · `sf package install --package 04tUK000000VNI5YAO --target-org <your org> --wait 20`
+  [sandbox](https://test.salesforce.com/packaging/installPackage.apexp?p0=04tUK000000WfMbYAK)
+  · `sf package install --package 04tUK000000WfMbYAK --target-org <your org> --wait 20`
+
+- **Display rules on formula columns and child total columns.** A rule's Field
+  list on the Grid Admin tab offers the grid's formula columns and child total
+  columns first, marked _(formula column)_ or _(child total)_. A rule tests
+  the value the column shows, with the conditions that suit its type, colors
+  its cell or the whole row, or draws a data bar on a number. It can compare
+  the column with a field or with another such column (the list under
+  Condition offers them as _Column: …_), and a **Formula is true** rule can
+  color such a column's cell. The rule is not a formula of its own, so it does
+  not count toward the 10 formulas, and a column added in the same sitting can
+  be used before the grid is saved. In Setup, Field API Name or Compare Field
+  takes the Grid Column's API name. Such a rule follows the saved record, as
+  the column does, and a user who isn't shown the column doesn't get the rule.
+  Asked for in issue #20.
+- **Fixed: a formula column that reads a formula field was blank** unless the
+  fields that formula field uses happened to be columns of the grid.
+  Salesforce works a formula field out again from the fields its own formula
+  uses, so the grid now reads those with the rows, through a formula field
+  that reads another and through lookups. The same for a formula display
+  rule. A user who can't read one of those fields doesn't get the column or
+  the rule. Issue #21.
+- **Fixed: a lookup that can only be set on a new record found nothing on a
+  new row**, such as an opportunity product's Price Book Entry or Opportunity.
+  Such a lookup now searches on a new row, and is read-only once the row is
+  saved. Issue #22.
+- **Price book entries by price book.** A search of price book entries offers
+  active entries only and says which price book each is in. On an
+  opportunity's products, once the opportunity has a price book, only that
+  price book's entries are offered; before it has one, every price book's,
+  and the first product saved sets it, as Salesforce does.
+- **Corrected in the Grid Guide:** a grid formula cannot read a global
+  variable (`$User`, `$Organization`, `$Setup`); the guide said it could. The
+  Grid Admin tab now says so when one is typed. A formula field that uses one
+  works as a column of its own.
+
+## 1.5 — Winter 2027 (16 November 2026)
+
+Package version 1.5.0.3. Replaced by 1.6: install 1.6 instead.
 
 - **A default sort of up to five columns.** The Grid Admin tab's Columns tab
   says the order the grid opens in, over the columns ("Opens sorted by Stage
