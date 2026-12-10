@@ -32,7 +32,9 @@
  *   a required column left blank is refused before anything is written.
  * The parent of a child table, or the record of a record page, is set from
  * the server's own scope (GridChildTables.scopeFor, GridFilters.recordScope),
- * never from the browser, and the user must be allowed to set it on create.
+ * never from the browser, and the user must be allowed to set it on create
+ * (where that field is also an editable column, a row may name another
+ * parent, as for any column; a row that leaves it out is under this one).
  * Then one partial insert in user mode: a row that fails (sharing, a
  * validation rule, a trigger, a required field that is not a column) fails
  * alone and says why. Each row is answered by the key the browser gave it,
@@ -249,12 +251,14 @@ public with sharing class GridCreateService {
             if (!GridSaveService.fillFields(record, row, objectType, allowed, rejected, r.errors, null)) {
                 continue;
             }
+            // The parent first: where its field is also a column, a row that leaves
+            // it out is under the parent, not missing a required field.
+            if (scope != null && record.get(scope.field) == null) {
+                record.put(scope.field, scope.parentId);
+            }
             requireColumns(record, def, objectType, r.errors);
             if (!r.errors.isEmpty()) {
                 continue;
-            }
-            if (scope != null && record.get(scope.field) == null) {
-                record.put(scope.field, scope.parentId);
             }
             inserts.add(record);
             writing.add(r);
