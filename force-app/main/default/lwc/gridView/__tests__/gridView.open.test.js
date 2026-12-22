@@ -12,6 +12,7 @@ import GridView from 'c/gridView';
 import openGrid from '@salesforce/apex/GridController.openGrid';
 import fetchRows from '@salesforce/apex/GridController.fetchRows';
 import saveLayout from '@salesforce/apex/GridController.saveLayout';
+import { forget } from 'c/gridExtras';
 
 jest.mock('@salesforce/apex/GridController.openGrid', () => ({ default: jest.fn() }), { virtual: true });
 jest.mock('@salesforce/apex/GridController.fetchRows', () => ({ default: jest.fn() }), { virtual: true });
@@ -89,6 +90,7 @@ afterEach(() => {
     while (document.body.firstChild) document.body.firstChild.remove();
     jest.clearAllMocks();
     jest.useRealTimers();
+    forget();
 });
 
 describe('opening with one call', () => {
@@ -264,5 +266,86 @@ describe('opening with one call', () => {
         first(opened());
         await settle();
         expect(el.shadowRoot.querySelector('h2').textContent).toBe('Closed Deals');
+    });
+});
+
+describe('icons and the fiscal calendar, kept between opens', () => {
+    const FISCAL = { startMonth: 2, nameByStart: false, periods: [] };
+    const params = { configName: 'Deals', searchTerm: null, parentLink: null, parentId: null, recordId: null };
+    // As the server answers: whole, with a key for what the icons and the calendar depend on ...
+    const whole = () =>
+        opened({
+            definition: { ...DEFINITION, objectIcon: 'standard:opportunity' },
+            fiscal: FISCAL,
+            extrasKey: '0a1b2c3d4e5f6071',
+            extrasKept: false
+        });
+    // ... and with them left out, when that key came back.
+    const lean = () => opened({ fiscal: null, extrasKey: '0a1b2c3d4e5f6071', extrasKept: true });
+    const icon = el => el.shadowRoot.querySelector('.rh-object-icon').iconName;
+
+    it('sends no key the first time, and the key it was given the next', async () => {
+        openGrid.mockResolvedValueOnce(whole()).mockResolvedValueOnce(lean());
+        const first = mount();
+        await settle();
+        expect(openGrid).toHaveBeenLastCalledWith(params);
+        expect(icon(first)).toBe('standard:opportunity');
+
+        const second = mount();
+        await settle();
+        expect(openGrid).toHaveBeenCalledTimes(2);
+        expect(openGrid).toHaveBeenLastCalledWith({ ...params, extrasKey: '0a1b2c3d4e5f6071' });
+        // The answer left them out; the grid shows what it held.
+        expect(icon(second)).toBe('standard:opportunity');
+        expect(tableConfig(second).fiscal).toEqual(FISCAL);
+        expect(names(second)).toEqual(['Kennebec Lumber, order 1', 'Kennebec Lumber, order 2']);
+    });
+
+    it('takes a whole answer as it comes when the server sends one anyway', async () => {
+        // The grid now calls for other icons: another key, and everything with it.
+        openGrid.mockResolvedValueOnce(whole()).mockResolvedValueOnce(
+            opened({
+                definition: { ...DEFINITION, objectIcon: 'custom:custom57' },
+                fiscal: null,
+                extrasKey: 'ffff000011112222',
+                extrasKept: false
+            })
+        );
+        mount();
+        await settle();
+        const second = mount();
+        await settle();
+        expect(icon(second)).toBe('custom:custom57');
+        expect(tableConfig(second).fiscal).toBeNull();
+
+        // And that is what is held from then on.
+        openGrid.mockResolvedValueOnce(opened({ extrasKey: 'ffff000011112222', extrasKept: true }));
+        const third = mount();
+        await settle();
+        expect(openGrid).toHaveBeenLastCalledWith({ ...params, extrasKey: 'ffff000011112222' });
+        expect(icon(third)).toBe('custom:custom57');
+    });
+
+    it('asks for the grid whole when what it held does not fit the answer', async () => {
+        openGrid
+            .mockResolvedValueOnce(whole())
+            .mockResolvedValueOnce(opened({ extrasKey: 'ffff000011112222', extrasKept: true }))
+            .mockResolvedValueOnce(whole());
+        mount();
+        await settle();
+        const second = mount();
+        await settle();
+        expect(openGrid).toHaveBeenCalledTimes(3);
+        expect(openGrid).toHaveBeenLastCalledWith(params);
+        expect(icon(second)).toBe('standard:opportunity');
+    });
+
+    it('holds nothing from an answer that names no key', async () => {
+        mount();
+        await settle();
+        mount();
+        await settle();
+        expect(openGrid).toHaveBeenCalledTimes(2);
+        expect(openGrid).toHaveBeenLastCalledWith(params);
     });
 });

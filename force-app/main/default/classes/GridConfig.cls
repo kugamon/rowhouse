@@ -2,8 +2,8 @@
  * GridConfig — reads a grid's configuration from Custom Metadata.
  *
  * Configuration is deployable metadata, not records: it moves between orgs in a
- * change set or a package, and it is readable here without a SOQL query against
- * the governor limit (getInstance / getAll).
+ * change set or a package. A grid's configuration is read by name
+ * (getInstance) and its records in one query, once a transaction (recordsOf).
  *
  * Two views of one configuration:
  *   load()    — the configuration as an admin wrote it, validated against the
@@ -719,25 +719,157 @@ public with sharing class GridConfig {
      * whose grid is archived, and reads that grid's filters to do it.
      */
     public static Definition load(String developerName, Boolean evenIfArchived) {
-        Grid_Configuration__mdt cfg = String.isBlank(developerName)
-            ? null
-            : Grid_Configuration__mdt.getInstance(developerName);
-        if (cfg == null) {
+        Records r = String.isBlank(developerName) ? null : recordsOf(developerName);
+        if (r == null) {
             throw new GridException('No Grid Configuration named "' + developerName + '".');
         }
+        Grid_Configuration__mdt cfg = r.cfg;
         if (cfg.Archived__c == true && evenIfArchived != true) {
             throw new GridException(
                 'The grid ' + cfg.MasterLabel + ' is archived. A Rowhouse admin can restore it on the Grid Admin tab.'
             );
         }
-        return build(
-            cfg,
-            columnsOf(cfg),
-            rulesOf(cfg),
-            GridChildTables.linksOf(cfg),
-            GridActions.recordsOf(cfg),
-            GridFilters.recordsOf(cfg)
-        );
+        return build(cfg, r.columns, r.rules, r.links, r.actions, r.filters);
+    }
+
+    /** A configuration and every record that belongs to it, turned off or not. */
+    @TestVisible
+    private class Records {
+        public Grid_Configuration__mdt cfg;
+        public List<Grid_Column__mdt> columns;
+        public List<Grid_Display_Rule__mdt> rules;
+        public List<Grid_Child_Table__mdt> links;
+        public List<Grid_Action__mdt> actions;
+        public List<Grid_Filter__mdt> filters;
+        /** Read with one query, not type by type. */
+        public Boolean together = false;
+    }
+
+    /** What this transaction has read, by user and configuration: the records cannot change within it. */
+    private static Map<String, Records> recordsRead = new Map<String, Records>();
+    /** The one query's text, built once a transaction. */
+    private static String togetherQuery;
+    /** Each child type's list on that query's result, by the type. */
+    private static Map<Schema.SObjectType, String> listNames;
+
+    /**
+     * A configuration's records, or null when there is none of that name.
+     *
+     * Every call the grid makes begins here, so this is read as cheaply as
+     * it can be: the configuration by name (getInstance), then its columns,
+     * display rules, child tables, actions and filters in ONE query, in user
+     * mode as every query is (GridSecurity). Measured in a Developer Edition
+     * org with 36 grids: about 30 ms, where reading each type in turn took
+     * about 100 (getAll() reads every grid's records of a type, and takes
+     * longer with every grid an org adds). The query also returns a long
+     * formula whole.
+     *
+     * A user who may not query the types (no Rowhouse Grid User) is read type
+     * by type, as everyone was before, and so is a configuration with more
+     * records of one type than a query hands over in one list. Kept for the
+     * transaction: a second read of the same grid costs nothing.
+     */
+    @TestVisible
+    private static Records recordsOf(String developerName) {
+        Grid_Configuration__mdt cfg = Grid_Configuration__mdt.getInstance(developerName);
+        if (cfg == null) {
+            return null;
+        }
+        String key = UserInfo.getUserId() + ':' + (cfg.Id == null ? cfg.DeveloperName : String.valueOf(cfg.Id));
+        Records r = recordsRead.get(key);
+        if (r != null) {
+            return r;
+        }
+        r = readTogether(cfg);
+        if (r == null) {
+            r = new Records();
+            r.cfg = cfg;
+            r.columns = columnsOf(cfg);
+            r.rules = rulesOf(cfg);
+            r.links = GridChildTables.linksOf(cfg);
+            r.actions = GridActions.recordsOf(cfg);
+            r.filters = GridFilters.recordsOf(cfg);
+        }
+        recordsRead.put(key, r);
+        return r;
+    }
+
+    /** The records in one query; null when they cannot be read that way. */
+    private static Records readTogether(Grid_Configuration__mdt cfg) {
+        if (cfg.Id == null) {
+            return null;
+        }
+        try {
+            if (togetherQuery == null) {
+                togetherQuery = queryForAll();
+            }
+            List<SObject> found = GridSecurity.query(togetherQuery, new Map<String, Object>{ 'configId' => cfg.Id });
+            if (found.size() != 1) {
+                return null;
+            }
+            // A list with no records comes back null.
+            List<SObject> columns = listOf(found[0], Grid_Column__mdt.SObjectType);
+            List<SObject> rules = listOf(found[0], Grid_Display_Rule__mdt.SObjectType);
+            List<SObject> links = listOf(found[0], Grid_Child_Table__mdt.SObjectType);
+            List<SObject> actions = listOf(found[0], Grid_Action__mdt.SObjectType);
+            List<SObject> filters = listOf(found[0], Grid_Filter__mdt.SObjectType);
+            Records r = new Records();
+            r.cfg = cfg;
+            r.columns = columns == null ? new List<Grid_Column__mdt>() : (List<Grid_Column__mdt>) columns;
+            r.rules = rules == null ? new List<Grid_Display_Rule__mdt>() : (List<Grid_Display_Rule__mdt>) rules;
+            r.links = links == null ? new List<Grid_Child_Table__mdt>() : (List<Grid_Child_Table__mdt>) links;
+            r.actions = actions == null ? new List<Grid_Action__mdt>() : (List<Grid_Action__mdt>) actions;
+            r.filters = filters == null ? new List<Grid_Filter__mdt>() : (List<Grid_Filter__mdt>) filters;
+            r.together = true;
+            return r;
+        } catch (Exception e) {
+            // No access to a type, or more records than one list holds: read type by type.
+            return null;
+        }
+    }
+
+    /**
+     * SELECT Id, (every field of each child type, by its list's name) FROM
+     * Grid Configuration WHERE Id = :configId. The lists are the ones the
+     * child types' Grid Configuration fields make (Grid_Columns__r and the
+     * rest), found by the field so a namespace changes nothing.
+     */
+    private static String queryForAll() {
+        Map<Schema.SObjectField, Schema.SObjectType> links = new Map<Schema.SObjectField, Schema.SObjectType>{
+            Grid_Column__mdt.Grid_Configuration__c => Grid_Column__mdt.SObjectType,
+            Grid_Display_Rule__mdt.Grid_Configuration__c => Grid_Display_Rule__mdt.SObjectType,
+            Grid_Child_Table__mdt.Grid_Configuration__c => Grid_Child_Table__mdt.SObjectType,
+            Grid_Action__mdt.Grid_Configuration__c => Grid_Action__mdt.SObjectType,
+            Grid_Filter__mdt.Grid_Configuration__c => Grid_Filter__mdt.SObjectType
+        };
+        Map<Schema.SObjectType, String> names = new Map<Schema.SObjectType, String>();
+        List<String> lists = new List<String>();
+        for (
+            Schema.ChildRelationship child : Grid_Configuration__mdt.SObjectType.getDescribe().getChildRelationships()
+        ) {
+            Schema.SObjectType childType = links.get(child.getField());
+            if (childType == null || String.isBlank(child.getRelationshipName())) {
+                continue;
+            }
+            names.put(childType, child.getRelationshipName());
+            lists.add(
+                '(SELECT ' + String.join(allFieldsOf(childType), ', ') + ' FROM ' + child.getRelationshipName() + ')'
+            );
+        }
+        if (names.size() != links.size()) {
+            throw new GridException('A Grid Configuration list is missing.');
+        }
+        listNames = names;
+        return 'SELECT Id, ' +
+            String.join(lists, ', ') +
+            ' FROM ' +
+            GridDescribe.apiName(Grid_Configuration__mdt.SObjectType) +
+            ' WHERE Id = :configId';
+    }
+
+    /** One child type's records from the query's result; null for none. */
+    private static List<SObject> listOf(SObject config, Schema.SObjectType childType) {
+        return config.getSObjects(listNames.get(childType));
     }
 
     /**

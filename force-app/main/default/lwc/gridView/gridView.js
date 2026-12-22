@@ -291,6 +291,7 @@ import {
 import { toXlsx } from 'c/gridXlsxWriter';
 import { isMixedCurrency } from 'c/gridFormat';
 import { mark } from 'c/gridTiming';
+import { keptKey, keep, restore } from 'c/gridExtras';
 import {
     emptyHistory,
     stepBetween,
@@ -992,7 +993,9 @@ export default class GridView extends NavigationMixin(LightningElement) {
      * as before; where it reads the sort or grouping differently from the
      * server, it does not use that page and asks for the rows again. Never
      * from the browser's cache, so a configuration saved a moment ago
-     * is the one read.
+     * is the one read. Only the icons and the fiscal calendar are kept from
+     * an earlier open, for as long as the server says the grid still calls
+     * for the same ones (c/gridExtras).
      */
     async initialise() {
         const token = ++this._runtime.token;
@@ -1044,14 +1047,25 @@ export default class GridView extends NavigationMixin(LightningElement) {
         this.loading = true;
         const started = now();
         try {
-            const opened = await openGrid({
+            const params = {
                 configName: name,
                 searchTerm: this.searchTerm || null,
                 parentLink: this._parent ? this._parent.link : null,
                 parentId: this._parent ? this._parent.id : null,
                 recordId: this._parent ? null : this._recordId || null
-            });
+            };
+            // The icons and the fiscal calendar this page still holds for the
+            // grid are not read again: the server is told what is held (c/gridExtras).
+            const extrasKey = keptKey(name);
+            let opened = await openGrid(extrasKey ? { ...params, extrasKey } : params);
             if (token !== this._runtime.token) return;
+            if (opened.extrasKept === true) {
+                // Made whole from what is held; if that was let go while the
+                // answer came, the grid is asked for whole.
+                opened = restore(name, opened) || (await openGrid(params));
+                if (token !== this._runtime.token) return;
+            }
+            keep(name, opened);
             const openMs = Math.round(now() - started);
             this.diagnostics = opened.diagnostics === true;
             this.canConfigure = opened.canConfigure === true;

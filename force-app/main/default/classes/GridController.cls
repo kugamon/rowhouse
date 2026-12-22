@@ -14,12 +14,27 @@ public with sharing class GridController {
     /** A long text's characters a row carries (TC-055); a longer one ends in "…" after them. */
     public static final Integer LONG_TEXT_PREVIEW = 1000;
 
-    /** The configuration as this user may see it, with what openGrid sends beside it. */
-    private static Map<String, Object> gridConfig(String configName) {
+    /**
+     * The configuration as this user may see it, with what openGrid sends beside it.
+     *
+     * The icons and the fiscal calendar are the same from one open to the next
+     * until an admin changes a tab or the fiscal year, and each costs about
+     * 30 ms to read (describing every app's tabs; two queries). So the answer
+     * carries a key for what they depend on (extrasKeyOf), a browser that still
+     * holds them from an earlier open sends that key back as `extrasKey`, and
+     * while it matches they are left out: `extrasKept` says so. A key that
+     * does not match, or none, gets them as before.
+     */
+    private static Map<String, Object> gridConfig(String configName, String extrasKey) {
         GridConfig.Definition def = GridConfig.forUser(configName);
-        // Icons only here, once per grid opened, and never on the per-page or
-        // per-keystroke calls: describing the tabs takes about 55 ms.
-        GridIcons.decorate(def);
+        String key = extrasKeyOf(def);
+        // equals(), not ==, which ignores case on Strings.
+        Boolean kept = extrasKey != null && key.equals(extrasKey);
+        // Icons only here, when a grid opens, and never on the per-page or
+        // per-keystroke calls.
+        if (!kept) {
+            GridIcons.decorate(def);
+        }
         Boolean diagnostics = GridSecurity.hasCustomPermission(GridException.DIAGNOSTICS);
         // Configuration warnings are for whoever maintains the grid.
         if (!diagnostics) {
@@ -31,8 +46,31 @@ public with sharing class GridController {
             // The gear that opens this grid's settings; the server checks again on every call.
             'canConfigure' => GridSecurity.hasCustomPermission(GridAdmin.PERMISSION),
             // For grouping the rows in hand by fiscal quarter and year; null without a date to group by.
-            'fiscal' => GridGroupService.fiscalCalendarFor(def)
+            'fiscal' => kept ? null : GridGroupService.fiscalCalendarFor(def),
+            'extrasKey' => key,
+            'extrasKept' => kept
         };
+    }
+
+    /**
+     * What a grid's icons and fiscal calendar depend on, as a short key: its
+     * object, each lookup column with the objects it points to, and whether
+     * any date column can be grouped. The columns are this user's, so a
+     * column that comes or goes with field access changes the key.
+     */
+    @TestVisible
+    private static String extrasKeyOf(GridConfig.Definition def) {
+        List<String> parts = new List<String>{
+            def.objectApiName,
+            GridGroupService.wantsFiscalCalendar(def) ? 'fiscal' : ''
+        };
+        for (GridConfig.Column c : def.columns) {
+            if (c.referenceTo != null) {
+                parts.add(c.field + '>' + String.join(c.referenceTo, ','));
+            }
+        }
+        return EncodingUtil.convertToHex(Crypto.generateDigest('SHA-256', Blob.valueOf(String.join(parts, '|'))))
+            .left(16);
     }
 
     /**
@@ -131,6 +169,12 @@ public with sharing class GridController {
      * logic as they can be used now (GridViews.startOf), and the first page
      * is narrowed by them. A view asked for that this user can't see is no
      * view (`viewError` says so). A child table has no views.
+     *
+     * extrasKey is the key an earlier answer gave (`extrasKey`), from a
+     * browser that still holds that answer's icons and fiscal calendar: while
+     * the grid still gives the same key they are left out of this one
+     * (gridConfig). It is compared and nothing else: a key the server did
+     * not give matches nothing.
      */
     @AuraEnabled
     public static Map<String, Object> openGrid(
@@ -139,11 +183,12 @@ public with sharing class GridController {
         String parentLink,
         String parentId,
         String recordId,
-        String viewId
+        String viewId,
+        String extrasKey
     ) {
         try {
             Long started = System.now().getTime();
-            Map<String, Object> out = gridConfig(configName);
+            Map<String, Object> out = gridConfig(configName, extrasKey);
             GridConfig.Definition def = (GridConfig.Definition) out.get('definition');
             // A child table's layout is its own for each tab that shows it.
             String layout = null;

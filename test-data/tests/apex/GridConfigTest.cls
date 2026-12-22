@@ -382,4 +382,101 @@ private class GridConfigTest {
         System.assert(!fields.contains('Shipper__c'), 'Invisible to the limited user.');
         System.assert(!fields.contains('Equipment__c'), 'Invisible to the limited user.');
     }
+
+    /** Two readings of the same records hold the same records, with the same value in every field. */
+    private static void assertSameRecords(List<SObject> expected, List<SObject> actual, String what) {
+        System.assertEquals(expected.size(), actual.size(), what);
+        Map<String, SObject> byName = new Map<String, SObject>();
+        for (SObject r : actual) {
+            byName.put((String) r.get('DeveloperName'), r);
+        }
+        for (SObject e : expected) {
+            String name = (String) e.get('DeveloperName');
+            SObject a = byName.get(name);
+            System.assertNotEquals(null, a, what + ': ' + name);
+            for (Schema.SObjectField f : e.getSObjectType().getDescribe().fields.getMap().values()) {
+                System.assert(
+                    sameValue(e.get(f), a.get(f)),
+                    what + ': ' + name + '.' + f + ': ' + e.get(f) + ' / ' + a.get(f)
+                );
+            }
+        }
+    }
+
+    /**
+     * The same value. getAll() gives an Id's first 15 characters where a query
+     * gives all 18 (the last three are a checksum), so an Id read both ways is
+     * compared on the 15, exactly, as GridConfig.belongsTo compares them.
+     * A checkbox never set on a record is null from getAll() and false from a
+     * query; these types' only checkbox is Inactive, read as `!= true`.
+     */
+    private static Boolean sameValue(Object expected, Object actual) {
+        if (expected == actual || (expected == null && actual == false)) {
+            return true;
+        }
+        if (expected == null || actual == null) {
+            return false;
+        }
+        String x = String.valueOf(expected);
+        String y = String.valueOf(actual);
+        return x.length() != y.length() &&
+            Math.min(x.length(), y.length()) == 15 &&
+            Math.max(x.length(), y.length()) == 18 &&
+            x.left(15).equals(y.left(15));
+    }
+
+    @IsTest
+    static void aGridsRecordsAreReadInOneQuery() {
+        System.runAs(GridTestUsers.fullUser()) {
+            for (String name : new List<String>{ 'Consignments', 'Consignments_By_Mode', 'Consignment_Review' }) {
+                Grid_Configuration__mdt cfg = Grid_Configuration__mdt.getInstance(name);
+                GridConfig.Records r = GridConfig.recordsOf(name);
+                System.assert(r.together, name + ': one query, for a user who may query the types.');
+                // The same records as reading each type in turn.
+                assertSameRecords(GridConfig.columnsOf(cfg), r.columns, name + ' columns');
+                assertSameRecords(GridConfig.rulesOf(cfg), r.rules, name + ' rules');
+                assertSameRecords(GridChildTables.linksOf(cfg), r.links, name + ' child tables');
+                assertSameRecords(GridActions.recordsOf(cfg), r.actions, name + ' actions');
+                assertSameRecords(GridFilters.recordsOf(cfg), r.filters, name + ' filters');
+            }
+            // The fixtures have every kind, so every list was compared with something in it.
+            GridConfig.Records all = GridConfig.recordsOf('Consignments');
+            System.assert(!all.columns.isEmpty(), 'Columns.');
+            System.assert(!all.rules.isEmpty(), 'Display rules.');
+            System.assert(!all.links.isEmpty(), 'Child tables.');
+            System.assert(!all.actions.isEmpty(), 'Actions.');
+            System.assert(!GridConfig.recordsOf('Consignment_Review').filters.isEmpty(), 'Filters.');
+            System.assertEquals(null, GridConfig.recordsOf('No_Such_Grid'), 'No configuration of that name.');
+        }
+    }
+
+    @IsTest
+    static void aUserWhoCannotQueryTheTypesIsReadTypeByType() {
+        Grid_Configuration__mdt cfg = Grid_Configuration__mdt.getInstance('Consignments');
+        // Without Rowhouse Grid User: getAll(), as everyone was read before.
+        System.runAs(GridTestUsers.noLogUser()) {
+            GridConfig.Records r = GridConfig.recordsOf('Consignments');
+            System.assert(!r.together, 'Not by the one query.');
+            assertSameRecords(GridConfig.columnsOf(cfg), r.columns, 'columns');
+            assertSameRecords(GridConfig.rulesOf(cfg), r.rules, 'rules');
+            assertSameRecords(GridChildTables.linksOf(cfg), r.links, 'child tables');
+            assertSameRecords(GridActions.recordsOf(cfg), r.actions, 'actions');
+            System.assert(!r.columns.isEmpty() && !r.rules.isEmpty() && !r.links.isEmpty() && !r.actions.isEmpty());
+        }
+    }
+
+    @IsTest
+    static void aSecondReadInTheTransactionCostsNoQuery() {
+        System.runAs(GridTestUsers.fullUser()) {
+            GridConfig.Definition first = GridConfig.load('Consignments');
+            Integer queries = Limits.getQueries();
+            Integer lists = Limits.getAggregateQueries();
+            GridConfig.Definition again = GridConfig.load('Consignments');
+            System.assertEquals(queries, Limits.getQueries(), 'The records are kept for the transaction.');
+            System.assertEquals(lists, Limits.getAggregateQueries());
+            System.assert(first !== again, 'Each read builds its own definition: forUser narrows the one it is given.');
+            System.assertEquals(first.columns.size(), again.columns.size());
+            System.assertEquals(first.fieldNames(), again.fieldNames());
+        }
+    }
 }

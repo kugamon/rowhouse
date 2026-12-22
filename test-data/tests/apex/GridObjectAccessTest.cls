@@ -103,7 +103,7 @@ private class GridObjectAccessTest {
                     return GridConfig.forUser('Inspections');
                 }
                 when 'openGrid' {
-                    return GridController.openGrid('Inspections', null, null, null, null, null);
+                    return GridController.openGrid('Inspections', null, null, null, null, null, null);
                 }
                 when 'fetchRows' {
                     return GridController.fetchRows(

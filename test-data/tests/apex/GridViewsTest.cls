@@ -414,12 +414,12 @@ private class GridViewsTest {
         System.runAs(full()) {
             GridViews.View big = GridViews.save('Consignments', null, 'Big shipments', BIG, null, null);
             GridViews.View economy = GridViews.save('Consignments', null, 'Economy only', ECONOMY, null, null);
-            Map<String, Object> opened = GridController.openGrid('Consignments', null, null, null, null, null);
+            Map<String, Object> opened = GridController.openGrid('Consignments', null, null, null, null, null, null);
             System.assertEquals(null, opened.get('view'), 'Nothing pinned: the grid as the admin built it.');
             System.assertEquals(3, firstPage(opened).size());
 
             GridLayouts.save('Consignments', '{"v":1,"pin":"' + big.id + '"}');
-            opened = GridController.openGrid('Consignments', null, null, null, null, null);
+            opened = GridController.openGrid('Consignments', null, null, null, null, null, null);
             System.assertEquals(big.id, ((GridViews.View) opened.get('view')).id, 'The pinned view.');
             System.assertEquals(
                 new List<String>{ 'Maple syrup, Burlington', 'Paper rolls, Bangor' },
@@ -429,7 +429,7 @@ private class GridViewsTest {
             System.assertEquals(1, ((List<Map<String, Object>>) start.get('filters')).size());
             System.assertEquals(new List<String>(), (List<String>) start.get('groupBy'), 'Kept with no grouping.');
 
-            opened = GridController.openGrid('Consignments', null, null, null, null, economy.id);
+            opened = GridController.openGrid('Consignments', null, null, null, null, economy.id, null);
             System.assertEquals(economy.id, ((GridViews.View) opened.get('view')).id, 'The view asked for wins.');
             System.assertEquals(new List<String>{ 'Apple crates, Springfield' }, firstPage(opened));
 
@@ -445,7 +445,7 @@ private class GridViewsTest {
                     draft +
                     '}}}'
             );
-            opened = GridController.openGrid('Consignments', null, null, null, null, null);
+            opened = GridController.openGrid('Consignments', null, null, null, null, null, null);
             start = (Map<String, Object>) opened.get('start');
             System.assertEquals('desc', start.get('sortDirection'), 'Their own sort of the view.');
             System.assertEquals(
@@ -455,10 +455,10 @@ private class GridViewsTest {
             );
 
             GridViews.remove('Consignments', big.id);
-            opened = GridController.openGrid('Consignments', null, null, null, null, null);
+            opened = GridController.openGrid('Consignments', null, null, null, null, null, null);
             System.assertEquals(null, opened.get('view'), 'A pinned view that was deleted: as the admin built it.');
             System.assertEquals(null, opened.get('viewError'), 'Quietly: nobody asked for it by name.');
-            opened = GridController.openGrid('Consignments', null, null, null, null, big.id);
+            opened = GridController.openGrid('Consignments', null, null, null, null, big.id, null);
             System.assertEquals(
                 'The view you opened was deleted, or is no longer shared with you.',
                 opened.get('viewError')
@@ -486,7 +486,7 @@ private class GridViewsTest {
             System.assertEquals(2, notes.size(), String.valueOf(notes));
             System.assert(notes[0].startsWith('Cannot filter by Weight__c'), notes[0]);
 
-            Map<String, Object> opened = GridController.openGrid('Consignments', null, null, null, null, old.Id);
+            Map<String, Object> opened = GridController.openGrid('Consignments', null, null, null, null, old.Id, null);
             System.assertEquals(new List<String>{ 'Paper rolls, Bangor' }, firstPage(opened));
 
             start = GridViews.startOf(

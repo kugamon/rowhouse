@@ -29,7 +29,7 @@ private class GridControllerTest {
     @IsTest
     static void configCarriesTheDefinitionAndTheDiagnosticsFlag() {
         System.runAs(GridTestUsers.fullUser()) {
-            Map<String, Object> result = GridController.openGrid('Consignments', null, null, null, null, null);
+            Map<String, Object> result = GridController.openGrid('Consignments', null, null, null, null, null, null);
             GridConfig.Definition def = (GridConfig.Definition) result.get('definition');
             System.assertEquals('Consignment__c', def.objectApiName);
             System.assertEquals(false, result.get('diagnostics'), 'Diagnostics are off without the custom permission.');
@@ -41,6 +41,7 @@ private class GridControllerTest {
         System.runAs(GridTestUsers.fullUser()) {
             GridConfig.Definition def = (GridConfig.Definition) GridController.openGrid(
                     'Consignments',
+                    null,
                     null,
                     null,
                     null,
@@ -75,6 +76,88 @@ private class GridControllerTest {
         System.runAs(GridTestUsers.fullUser()) {
             // forUser is what every other call uses: no icons, so no describeTabs per call.
             System.assertEquals(null, GridConfig.forUser('Consignments').objectIcon);
+        }
+    }
+
+    @IsTest
+    static void aBrowserThatHoldsTheIconsAndCalendarIsNotSentThemAgain() {
+        System.runAs(GridTestUsers.fullUser()) {
+            Map<String, Object> first = GridController.openGrid('Consignments', null, null, null, null, null, null);
+            String key = (String) first.get('extrasKey');
+            System.assert(String.isNotBlank(key), 'Every answer says what its icons and calendar depend on.');
+            System.assertEquals(false, first.get('extrasKept'), 'No key sent: nothing left out.');
+            GridConfig.Definition whole = (GridConfig.Definition) first.get('definition');
+            System.assertNotEquals(null, whole.objectIcon);
+
+            // The key comes back: the icons and the calendar are left out, and nothing else.
+            Map<String, Object> again = GridController.openGrid('Consignments', null, null, null, null, null, key);
+            System.assertEquals(true, again.get('extrasKept'));
+            System.assertEquals(key, again.get('extrasKey'), 'The same grid, the same key.');
+            GridConfig.Definition lean = (GridConfig.Definition) again.get('definition');
+            System.assertEquals(null, lean.objectIcon);
+            for (GridConfig.Column c : lean.columns) {
+                System.assertEquals(null, c.referenceIcons, c.field);
+            }
+            System.assertEquals(null, again.get('fiscal'));
+            System.assertEquals(whole.columns.size(), lean.columns.size());
+            System.assertEquals(
+                ((Map<String, Object>) first.get('page')).get('totalRows'),
+                ((Map<String, Object>) again.get('page')).get('totalRows'),
+                'The same rows.'
+            );
+
+            // A key the server did not give matches nothing: everything is sent.
+            List<String> others = new List<String>{ 'not-a-key', '', key + '0' };
+            if (!key.toUpperCase().equals(key)) {
+                others.add(key.toUpperCase());
+            }
+            for (String other : others) {
+                Map<String, Object> full = GridController.openGrid('Consignments', null, null, null, null, null, other);
+                System.assertEquals(false, full.get('extrasKept'), other);
+                System.assertEquals(key, full.get('extrasKey'), other);
+                System.assertEquals(
+                    whole.objectIcon,
+                    ((GridConfig.Definition) full.get('definition')).objectIcon,
+                    other
+                );
+            }
+        }
+    }
+
+    @IsTest
+    static void theKeyChangesWithWhatTheIconsAndCalendarDependOn() {
+        System.runAs(GridTestUsers.fullUser()) {
+            GridConfig.Definition def = GridConfig.forUser('Consignments');
+            String key = GridController.extrasKeyOf(def);
+            System.assertEquals(16, key.length());
+            System.assertEquals(key, GridController.extrasKeyOf(GridConfig.forUser('Consignments')));
+
+            // A lookup column that goes, as one does with field access.
+            List<GridConfig.Column> fewer = new List<GridConfig.Column>();
+            for (GridConfig.Column c : def.columns) {
+                if (c.field != 'Shipper__c') {
+                    fewer.add(c);
+                }
+            }
+            System.assert(fewer.size() < def.columns.size(), 'The fixture has the lookup.');
+            def.columns = fewer;
+            String withoutLookup = GridController.extrasKeyOf(def);
+            System.assertNotEquals(key, withoutLookup);
+
+            // A date that can be grouped, or no longer can: with it comes or goes the fiscal calendar.
+            Boolean wanted = GridGroupService.wantsFiscalCalendar(def);
+            for (GridConfig.Column c : def.columns) {
+                if (c.type == 'date' || c.type == 'datetime') {
+                    c.groupable = !wanted;
+                }
+            }
+            System.assertNotEquals(wanted, GridGroupService.wantsFiscalCalendar(def), 'The fixture has a date column.');
+            String otherDates = GridController.extrasKeyOf(def);
+            System.assertNotEquals(withoutLookup, otherDates);
+
+            // Another object.
+            def.objectApiName = 'Account';
+            System.assertNotEquals(otherDates, GridController.extrasKeyOf(def));
         }
     }
 
@@ -367,7 +450,7 @@ private class GridControllerTest {
     @IsTest
     static void openGridAnswersTheConfigurationTheLayoutAndTheFirstPage() {
         System.runAs(GridTestUsers.fullUser()) {
-            Map<String, Object> result = GridController.openGrid('Consignments', null, null, null, null, null);
+            Map<String, Object> result = GridController.openGrid('Consignments', null, null, null, null, null, null);
             GridConfig.Definition def = (GridConfig.Definition) result.get('definition');
             System.assertEquals('Consignment__c', def.objectApiName);
             System.assert(
@@ -393,7 +476,7 @@ private class GridControllerTest {
             System.assertEquals(true, newRow.get('inline'), 'The New button adds a row in place here.');
             System.assertEquals(
                 null,
-                GridController.openGrid('Consignment_Rates', null, null, null, null, null).get('newRow'),
+                GridController.openGrid('Consignment_Rates', null, null, null, null, null, null).get('newRow'),
                 'No New button, no new row.'
             );
         }
@@ -416,7 +499,7 @@ private class GridControllerTest {
                 Status__c = 'Archived'
             );
             insert new List<Inspection__c>{ a, b };
-            Map<String, Object> result = GridController.openGrid('Inspections', null, null, null, null, null);
+            Map<String, Object> result = GridController.openGrid('Inspections', null, null, null, null, null, null);
             GridConfig.Definition def = (GridConfig.Definition) result.get('definition');
             System.assertEquals(true, def.byRecordType, 'An editable picklist on an object with record types.');
             List<Map<String, Object>> rows = (List<Map<String, Object>>) ((Map<String, Object>) result.get('page'))
@@ -428,6 +511,7 @@ private class GridControllerTest {
             System.assertEquals(restricted, reread[0].get('RecordTypeId'), 'A row read again after a save keeps it.');
             GridConfig.Definition plain = (GridConfig.Definition) GridController.openGrid(
                     'Consignments',
+                    null,
                     null,
                     null,
                     null,
@@ -483,6 +567,7 @@ private class GridControllerTest {
                     null,
                     null,
                     null,
+                    null,
                     null
                 )
                 .get('page');
@@ -496,7 +581,7 @@ private class GridControllerTest {
         System.runAs(GridTestUsers.fullUser()) {
             String layout = '{"v":1,"sort":[{"field":"Name","direction":"desc"}],"grouping":[{"field":"Service_Level__c","unit":null}]}';
             GridLayouts.save('Consignments', layout);
-            Map<String, Object> result = GridController.openGrid('Consignments', null, null, null, null, null);
+            Map<String, Object> result = GridController.openGrid('Consignments', null, null, null, null, null, null);
             System.assertEquals(layout, result.get('layout'), 'The layout comes with it, for the browser to read.');
             Map<String, Object> start = (Map<String, Object>) result.get('start');
             System.assertEquals('Name', start.get('sortField'));
@@ -524,6 +609,7 @@ private class GridControllerTest {
             );
             Map<String, Object> start = (Map<String, Object>) GridController.openGrid(
                     'Consignments',
+                    null,
                     null,
                     null,
                     null,
@@ -558,6 +644,7 @@ private class GridControllerTest {
                 null,
                 'Consignments_Items',
                 parent.Id,
+                null,
                 null,
                 null
             );
@@ -599,6 +686,7 @@ private class GridControllerTest {
                 'Consignment_Items_Claims',
                 UserInfo.getUserId(),
                 null,
+                null,
                 null
             );
             System.assertNotEquals(null, result.get('definition'));
@@ -610,7 +698,7 @@ private class GridControllerTest {
     @IsTest
     static void openGridRefusesAGridThatDoesNotExist() {
         try {
-            GridController.openGrid('No_Such_Grid', null, null, null, null, null);
+            GridController.openGrid('No_Such_Grid', null, null, null, null, null, null);
             System.assert(false, 'Expected an exception.');
         } catch (AuraHandledException e) {
             System.assert(e.getMessage().contains('No_Such_Grid'), e.getMessage());

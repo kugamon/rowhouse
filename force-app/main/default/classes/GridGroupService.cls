@@ -147,11 +147,7 @@ public with sharing class GridGroupService {
      * group by, so no other grid pays for the two queries.
      */
     public static Map<String, Object> fiscalCalendarFor(GridConfig.Definition def) {
-        Boolean wanted = false;
-        for (GridConfig.Column c : def.columns) {
-            wanted = wanted || (c.groupable == true && (c.type == 'date' || c.type == 'datetime'));
-        }
-        if (!wanted) {
+        if (!wantsFiscalCalendar(def)) {
             return null;
         }
         Map<String, Object> out = new Map<String, Object>{ 'startMonth' => 1, 'nameByStart' => false };
@@ -192,6 +188,16 @@ public with sharing class GridGroupService {
         }
         out.put('periods', periods);
         return out;
+    }
+
+    /** Does this grid have a date column to group by, and so a use for the fiscal calendar? */
+    public static Boolean wantsFiscalCalendar(GridConfig.Definition def) {
+        for (GridConfig.Column c : def.columns) {
+            if (c.groupable == true && (c.type == 'date' || c.type == 'datetime')) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** The levels' fields, outermost first: the order GridDataService puts rows in. */

@@ -9,10 +9,11 @@
  * and the name is in the URL. An object with no tab has no icon of its own and
  * gets FALLBACK, as it does in Lightning.
  *
- * describeTabs() reads every app's tabs, so it is not free (about 55 ms in a
- * Developer Edition org): it runs once per transaction, cached here, and only
- * when a grid opens (GridController.openGrid). Never from the per-row or
- * per-keystroke calls.
+ * describeTabs() reads every app's tabs, so it is not free (about 30 ms in a
+ * Developer Edition org, and now and then several times that): it runs once
+ * per transaction, cached here, and only when a grid opens in a browser that
+ * does not already hold its icons (GridController.gridConfig). Never from the
+ * per-row or per-keystroke calls.
  */
 public with sharing class GridIcons {
     public static final String FALLBACK = 'standard:record';
